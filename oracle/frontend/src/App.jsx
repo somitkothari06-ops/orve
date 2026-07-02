@@ -6,8 +6,17 @@ import { supabase } from "./lib/supabase";
 const Landing = lazy(() => import("./landing/pages/Landing"));
 const SignIn = lazy(() => import("./landing/pages/SignIn"));
 
+const BACKEND = "https://orve-backend.onrender.com";
+
 function AppShell() {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    // Keep Render backend warm — ping every 4 minutes so it never cold-starts
+    fetch(`${BACKEND}/health`).catch(() => {});
+    const id = setInterval(() => fetch(`${BACKEND}/health`).catch(() => {}), 4 * 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     // Handle OAuth callback — Supabase puts tokens in the URL hash on return
