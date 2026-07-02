@@ -486,7 +486,7 @@ export default function TerminalView() {
           Sign out
         </button>
         <motion.div
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 1, y: 0 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, ease: EASE.void }}
           style={{ position: "relative", zIndex: 1, textAlign: "center", maxWidth: 720, width: "100%", padding: 20 }}
@@ -525,7 +525,7 @@ export default function TerminalView() {
 
   return (
     <motion.div className="app-shell"
-      initial={{ opacity: 0 }}
+      initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4, ease: EASE.void }}>
       <nav className="top-nav" style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", zIndex: 100 }}>
