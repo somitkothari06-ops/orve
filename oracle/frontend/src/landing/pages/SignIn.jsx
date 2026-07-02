@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Environment } from '@react-three/drei'
@@ -9,6 +9,7 @@ import LandingStyles from '../LandingStyles'
 import { supabase } from '../../lib/supabase'
 
 const ease = [0.16, 1, 0.3, 1]
+
 
 // Minimal floating particle background for sign-in
 function SignInParticles() {
@@ -55,11 +56,18 @@ function SignInParticles() {
 }
 
 function SignIn3DBackground() {
+  const [contextLost, setContextLost] = useState(false)
+
+  if (contextLost) return null
+
   return (
     <Canvas
       camera={{ position: [0, 0, 8], fov: 40 }}
-      gl={{ alpha: false, antialias: false, toneMapping: 3, toneMappingExposure: 0.8 }}
-      onCreated={({ gl }) => gl.setClearColor('#020100')}
+      gl={{ alpha: false, antialias: false, toneMapping: 3, toneMappingExposure: 0.8, powerPreference: 'low-power' }}
+      onCreated={({ gl }) => {
+        gl.setClearColor('#020100')
+        gl.domElement.addEventListener('webglcontextlost', () => setContextLost(true))
+      }}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
     >
       <ambientLight intensity={0.1} />
