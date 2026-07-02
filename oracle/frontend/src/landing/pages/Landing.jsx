@@ -126,19 +126,22 @@ function DesktopLanding() {
     <div className="landing-root" style={{ background: '#6ec6f0', minHeight: '100vh', position: 'relative' }}>
       <LandingStyles />
       {/* Fixed 3D canvas — the park scene */}
-      <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
+      <div style={{ position: 'fixed', inset: 0, zIndex: 0, background: '#6ec6f0' }}>
         <Canvas
           camera={{ position: [0, 22.4, 12.8], fov: 50, near: 0.1, far: 200 }}
           shadows
           gl={{
             antialias: true,
             alpha: false,
-            powerPreference: 'high-performance',
+            powerPreference: 'low-power',
             toneMapping: 3,
             toneMappingExposure: 1.1,
           }}
           onCreated={({ gl }) => {
             gl.setClearColor('#6ec6f0')
+            gl.domElement.addEventListener('webglcontextlost', (e) => {
+              e.preventDefault()
+            })
           }}
         >
           <LiveScene scrollProgress={scrollProgress} lastUserScroll={lastUserScroll} autoActive={autoActive} onReveal={() => {}} />
