@@ -6,6 +6,7 @@ import { Environment } from '@react-three/drei'
 import * as THREE from 'three'
 import { Nav } from '../components/Nav'
 import LandingStyles from '../LandingStyles'
+import { supabase } from '../../lib/supabase'
 
 const ease = [0.16, 1, 0.3, 1]
 
@@ -119,14 +120,31 @@ export default function SignIn() {
     setLoading(true)
     setError('')
 
-    await new Promise(r => setTimeout(r, 800))
+    try {
+      if (mode === 'signin') {
+        const { error: authError } = await supabase.auth.signInWithPassword({ email, password })
+        if (authError) throw authError
+      } else if (mode === 'signup') {
+        const { error: authError } = await supabase.auth.signUp({
+          email, password,
+          options: { data: { full_name: name } },
+        })
+        if (authError) throw authError
+      } else {
+        const { error: authError } = await supabase.auth.resetPasswordForEmail(email)
+        if (authError) throw authError
+      }
 
-    setLoading(false)
-    setSuccess(true)
-    if (!localStorage.getItem('orve_user_id')) {
-      localStorage.setItem('orve_user_id', crypto.randomUUID())
+      setSuccess(true)
+      if (!localStorage.getItem('orve_user_id')) {
+        localStorage.setItem('orve_user_id', crypto.randomUUID())
+      }
+      navigate('/app')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
     }
-    navigate('/app')
   }
 
   const titles = {

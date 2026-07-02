@@ -1,3 +1,4 @@
+import os
 import logging
 from pathlib import Path
 
@@ -8,10 +9,14 @@ from app.db.models import Base
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).resolve().parents[3] / "data" / "oracle.db"
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+DATABASE_URL = os.getenv("DATABASE_URL")
+if DATABASE_URL:
+    engine = create_engine(DATABASE_URL)
+else:
+    DB_PATH = Path(__file__).resolve().parents[3] / "data" / "oracle.db"
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    engine = create_engine(f"sqlite:///{DB_PATH}")
 
-engine = create_engine(f"sqlite:///{DB_PATH}")
 SessionLocal = sessionmaker(bind=engine)
 
 
