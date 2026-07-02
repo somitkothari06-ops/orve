@@ -211,7 +211,7 @@ export default function SignIn() {
         <AnimatePresence mode="wait">
           <motion.div
             key={mode}
-            initial={{ opacity: 0, y: 24 }}
+            initial={{ opacity: 1, y: 0 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -16 }}
             transition={{ duration: 0.5, ease }}
@@ -219,7 +219,7 @@ export default function SignIn() {
           >
             {/* Header */}
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
+              initial={{ opacity: 1, y: 0 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, ease, delay: 0.1 }}
               style={{ marginBottom: '5.6rem' }}
@@ -247,7 +247,7 @@ export default function SignIn() {
             <AnimatePresence>
               {success && (
                 <motion.div
-                  initial={{ opacity: 0, y: 12 }}
+                  initial={{ opacity: 1, y: 0 }}
                   animate={{ opacity: 1, y: 0 }}
                   style={{
                     padding: '2.4rem',
@@ -272,7 +272,7 @@ export default function SignIn() {
             <AnimatePresence>
               {error && (
                 <motion.div
-                  initial={{ opacity: 0, y: 8 }}
+                  initial={{ opacity: 1, y: 0 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0 }}
                   style={{
@@ -295,7 +295,7 @@ export default function SignIn() {
             {!success && (
               <motion.form
                 onSubmit={handleSubmit}
-                initial={{ opacity: 0, y: 16 }}
+                initial={{ opacity: 1, y: 0 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.6, ease, delay: 0.2 }}
               >
@@ -447,7 +447,7 @@ export default function SignIn() {
 
             {/* Disclaimer */}
             <motion.p
-              initial={{ opacity: 0 }}
+              initial={{ opacity: 1 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.6, delay: 0.8 }}
               style={{ marginTop: '5.6rem', fontFamily: 'var(--mono)', fontSize: '0.9rem', color: 'var(--ink-30)', letterSpacing: '0.04em', lineHeight: 1.6 }}
