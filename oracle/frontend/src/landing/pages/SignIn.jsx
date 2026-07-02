@@ -374,6 +374,12 @@ export default function SignIn() {
                 {mode !== 'forgot' && (
                   <motion.button
                     type="button"
+                    onClick={async () => {
+                      await supabase.auth.signInWithOAuth({
+                        provider: 'google',
+                        options: { redirectTo: `${window.location.origin}/app` },
+                      })
+                    }}
                     whileHover={{ opacity: 0.88 }}
                     style={{
                       width: '100%',
