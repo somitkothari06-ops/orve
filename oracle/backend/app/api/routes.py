@@ -206,7 +206,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     return {
         "ticker": stock.ticker,
         "company_name": stock.info.get("longName", stock.ticker),
-        "currency": stock.info.get("currency"),
+        "currency": stock.info.get("currency") or ("INR" if stock.ticker.upper().endswith((".NS", ".BO")) else None),
         "current_price": price,
         "archetype": archetype.value,
         "archetype_reason": archetype_reason,

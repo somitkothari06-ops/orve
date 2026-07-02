@@ -173,10 +173,10 @@ class ConeObservation(Base):
     lower_2sigma: Mapped[float] = mapped_column(Float, nullable=False)
     upper_2sigma: Mapped[float] = mapped_column(Float, nullable=False)
     target_date: Mapped[str] = mapped_column(String, nullable=False)
-    closed: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
+    closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     actual_price: Mapped[float] = mapped_column(Float, nullable=True)
-    within_1sigma: Mapped[bool] = mapped_column(Integer, nullable=True)
-    within_2sigma: Mapped[bool] = mapped_column(Integer, nullable=True)
+    within_1sigma: Mapped[bool] = mapped_column(Boolean, nullable=True)
+    within_2sigma: Mapped[bool] = mapped_column(Boolean, nullable=True)
 
 
 class DossierSnapshot(Base):
