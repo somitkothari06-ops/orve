@@ -498,6 +498,10 @@ def get_screener_info(ticker: str) -> dict:
     """
     try:
         result = scrape_screener(ticker)
+        # Old DB cache entries pre-date the fundamentals_raw field — force a
+        # live re-fetch so the fallback actually fires for stale cache rows.
+        if not result.fetch_failed and result.fundamentals_raw is None:
+            result = scrape_screener(ticker, use_cache=False)
         if result.fetch_failed or not result.fundamentals_raw:
             return {}
         return build_yfinance_info_from_screener(result.fundamentals_raw, result.company_name)
