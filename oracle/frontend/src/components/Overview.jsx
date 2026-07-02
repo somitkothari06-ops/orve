@@ -9,7 +9,8 @@ import { motion } from "./motion";
 /** Horizontal bear→base→bull value bar. Each scenario sits at its true
  * position as a tick above the track; the live price is marked below. */
 function ValueBar({ data }) {
-    const { blended, current_price, currency } = data;
+    const { blended, current_price } = data;
+    const currency = data.currency === "INR" ? "₹" : (data.currency || "₹");
     const lo = Math.min(blended.bear, current_price);
     const hi = Math.max(blended.bull, current_price);
     // pad the ends so edge ticks/labels aren't clipped

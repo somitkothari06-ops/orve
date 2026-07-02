@@ -25,6 +25,10 @@ import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, 
 
 
 
+function curSym(currency) {
+  return currency === "INR" ? "₹" : (currency || "₹");
+}
+
 const NAV = [
   { key: "Snapshot", label: "Snapshot", icon: Gauge },
   { key: "Range", label: "Range", icon: Target },
@@ -263,9 +267,9 @@ function NeuralBackground() {
 function MarketBanner({ data }) {
   const items = data
     ? [
-        ["FAIR", `${data.currency}${Math.round(data.blended.base).toLocaleString("en-IN")}`, "up"],
-        ["BEAR", `${data.currency}${Math.round(data.blended.bear).toLocaleString("en-IN")}`, "down"],
-        ["BULL", `${data.currency}${Math.round(data.blended.bull).toLocaleString("en-IN")}`, "up"],
+        ["FAIR", `${curSym(data.currency)}${Math.round(data.blended.base).toLocaleString("en-IN")}`, "up"],
+        ["BEAR", `${curSym(data.currency)}${Math.round(data.blended.bear).toLocaleString("en-IN")}`, "down"],
+        ["BULL", `${curSym(data.currency)}${Math.round(data.blended.bull).toLocaleString("en-IN")}`, "up"],
         ["VOL", data.volatility_cone?.annualized_volatility != null ? `${(data.volatility_cone.annualized_volatility * 100).toFixed(1)}%` : "--", "flat"],
         ["P/E", data.fundamentals.trailing_pe?.toFixed(1) ?? "--", "flat"],
         ["RSI", data.signals.find(s => s.name.startsWith("RSI"))?.value ?? "--", "flat"],
@@ -323,7 +327,7 @@ function StockHeader({ data, ticker, active, loading, error, alerts = [] }) {
         transition={{ delay: 0.25, duration: 0.6, ease: EASE.void }}>
         <div className="price">
           {data && data.current_price != null
-            ? `${data.currency}${data.current_price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+            ? `${curSym(data.currency)}${data.current_price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
             : "--"}
         </div>
         <div className="change">
