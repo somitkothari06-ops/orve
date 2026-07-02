@@ -55,10 +55,17 @@ function SignInParticles() {
   return <points ref={ref} geometry={geometry} material={material} />
 }
 
-function SignIn3DBackground() {
-  const [contextLost, setContextLost] = useState(false)
+function webglSupported() {
+  try {
+    const canvas = document.createElement('canvas')
+    return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'))
+  } catch { return false }
+}
 
-  if (contextLost) return null
+function SignIn3DBackground() {
+  const [active, setActive] = useState(() => webglSupported())
+
+  if (!active) return null
 
   return (
     <Canvas
@@ -66,7 +73,10 @@ function SignIn3DBackground() {
       gl={{ alpha: false, antialias: false, toneMapping: 3, toneMappingExposure: 0.8, powerPreference: 'low-power' }}
       onCreated={({ gl }) => {
         gl.setClearColor('#020100')
-        gl.domElement.addEventListener('webglcontextlost', () => setContextLost(true))
+        gl.domElement.addEventListener('webglcontextlost', (e) => {
+          e.preventDefault()
+          setActive(false)
+        })
       }}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
     >
@@ -170,8 +180,8 @@ export default function SignIn() {
   return (
     <div className="landing-root" style={{ background: '#000', minHeight: '100vh', position: 'relative', overflow: 'hidden' }}>
       <LandingStyles />
-      {/* 3D background */}
-      <div style={{ position: 'fixed', inset: 0, zIndex: 0 }}>
+      {/* 3D background — CSS gradient is always present as fallback */}
+      <div style={{ position: 'fixed', inset: 0, zIndex: 0, background: 'radial-gradient(ellipse at 60% 40%, #1a1200 0%, #020100 70%)' }}>
         <SignIn3DBackground />
       </div>
 
