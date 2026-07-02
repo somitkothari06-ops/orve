@@ -470,6 +470,21 @@ export default function TerminalView() {
     return (
       <div className="app-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
         <NeuralBackground />
+        <button
+          onClick={async () => { await supabase.auth.signOut(); window.location.href = '/signin'; }}
+          style={{
+            position: "fixed", top: 20, right: 24, zIndex: 10,
+            background: 'none', border: '1px solid rgba(255,255,255,0.12)',
+            color: 'var(--ink-3)', fontFamily: 'var(--mono)', fontSize: '0.7rem',
+            letterSpacing: '0.08em', textTransform: 'uppercase',
+            padding: '0.35rem 0.8rem', cursor: 'pointer', borderRadius: '4px',
+            transition: 'border-color 0.2s, color 0.2s',
+          }}
+          onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.3)'; e.currentTarget.style.color = 'var(--ink)'; }}
+          onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.12)'; e.currentTarget.style.color = 'var(--ink-3)'; }}
+        >
+          Sign out
+        </button>
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
