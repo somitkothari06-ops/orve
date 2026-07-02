@@ -40,14 +40,20 @@ def _blend_one(dcf_value: float, multiples_value: float | None, weights: BlendWe
 
 
 def blend_valuation(
-    dcf_scenarios: DCFScenarios,
+    dcf_scenarios: DCFScenarios | None,
     multiples: MultiplesSnapshot,
     weights: BlendWeights,
     current_price: float,
 ) -> BlendedValue:
-    bear = _blend_one(dcf_scenarios.bear.intrinsic_value_per_share, multiples.implied_value_per_share, weights)
-    base = _blend_one(dcf_scenarios.base.intrinsic_value_per_share, multiples.implied_value_per_share, weights)
-    bull = _blend_one(dcf_scenarios.bull.intrinsic_value_per_share, multiples.implied_value_per_share, weights)
+    mv = multiples.implied_value_per_share
+    if dcf_scenarios is None:
+        # DCF unavailable — fall back to multiples-only implied value, or price as placeholder
+        fallback = mv if mv is not None else current_price
+        bear, base, bull = fallback, fallback, fallback
+    else:
+        bear = _blend_one(dcf_scenarios.bear.intrinsic_value_per_share, mv, weights)
+        base = _blend_one(dcf_scenarios.base.intrinsic_value_per_share, mv, weights)
+        bull = _blend_one(dcf_scenarios.bull.intrinsic_value_per_share, mv, weights)
 
     upside_pct_base = (base - current_price) / current_price * 100
     margin_of_safety_pct = (base - current_price) / base * 100 if base else 0.0

@@ -119,8 +119,13 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
 
     price = latest_price(stock)
 
-    indicator_df = compute_indicators(stock.price_history)
-    signals = latest_signals(indicator_df)
+    try:
+        indicator_df = compute_indicators(stock.price_history)
+        signals = latest_signals(indicator_df)
+    except Exception as _ind_err:
+        logger.warning("Indicator computation failed for %s: %s", ticker, _ind_err)
+        indicator_df = stock.price_history.copy()
+        signals = []
 
     try:
         dcf_assumptions = build_dcf_assumptions(
@@ -160,23 +165,42 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         blend_weights = BlendWeights(dcf_weight=0.0, multiples_weight=1.0)
     blended = blend_valuation(dcf_scenarios, multiples, blend_weights, price)
 
-    cone = build_volatility_cone(stock.price_history)
-    liquidity = assess_liquidity(stock.price_history)
+    try:
+        cone = build_volatility_cone(stock.price_history)
+    except Exception as _cone_err:
+        logger.warning("Volatility cone failed for %s: %s", ticker, _cone_err)
+        cone = None
+
+    try:
+        liquidity = assess_liquidity(stock.price_history)
+    except Exception as _liq_err:
+        logger.warning("Liquidity assessment failed for %s: %s", ticker, _liq_err)
+        from app.technicals.liquidity import LiquidityAssessment
+        liquidity = LiquidityAssessment(reliable=False, avg_daily_traded_value=0.0, zero_volume_days=0, window_days=0, reason="Assessment unavailable")
+
     scenario_view = None if (is_financial_institution or dcf_scenarios is None) else build_scenario_view(dcf_scenarios)
 
     session = get_session()
     try:
         resolve_due_observations(session, stock.ticker, stock.price_history)
-        log_cone_observations(session, stock.ticker, cone, stock.price_history, date.today())
+        if cone is not None:
+            log_cone_observations(session, stock.ticker, cone, stock.price_history, date.today())
         calibration = calibration_summary(session, stock.ticker)
+    except Exception as _cal_err:
+        logger.warning("Calibration DB ops failed for %s: %s", ticker, _cal_err)
+        from app.technicals.calibration import CalibrationSummary
+        calibration = CalibrationSummary(has_enough_data=False, closed_observations=0, span_days=None, containment_1sigma_pct=None, containment_2sigma_pct=None, note="Calibration unavailable")
     finally:
         session.close()
 
-    recent = indicator_df.tail(252).reset_index()
-    recent["Date"] = recent["Date"].astype(str)
-    price_chart = recent[
-        ["Date", "Close", "sma_20", "sma_50", "sma_200", "bb_lower", "bb_mid", "bb_upper"]
-    ].to_dict(orient="records")
+    try:
+        recent = indicator_df.tail(252).reset_index()
+        recent["Date"] = recent["Date"].astype(str)
+        chart_cols = ["Date", "Close"] + [c for c in ["sma_20", "sma_50", "sma_200", "bb_lower", "bb_mid", "bb_upper"] if c in recent.columns]
+        price_chart = recent[chart_cols].to_dict(orient="records")
+    except Exception as _chart_err:
+        logger.warning("Price chart build failed for %s: %s", ticker, _chart_err)
+        price_chart = []
 
     primary_method = ROUTER_MAP[archetype]["primary"]
     return {
@@ -198,7 +222,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         } if dcf_scenarios else None,
         "multiples": asdict(multiples),
         "blended": asdict(blended),
-        "volatility_cone": asdict(cone),
+        "volatility_cone": asdict(cone) if cone is not None else None,
         "liquidity": asdict(liquidity),
         "scenario_view": asdict(scenario_view) if scenario_view else None,
         "calibration": asdict(calibration),
@@ -488,8 +512,13 @@ def valuation_narrative(request: NarrativeRequest):
 
 @router.post("/narrative")
 def narrative(request: NarrativeRequest):
-    stock = fetch_stock_data(request.ticker)
-    company_name = stock.info.get("longName", request.ticker)
+    try:
+        stock = fetch_stock_data(request.ticker)
+        company_name = stock.info.get("longName", request.ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        _raise_for_yf(exc)
     try:
         text = generate_narrative(request.ticker, company_name, request.computed_numbers)
     except RuntimeError as exc:
@@ -537,8 +566,11 @@ def corporate_actions(ticker: str):
             "dividends": list(reversed(dividends[-20:])),
             "splits": list(reversed(splits)),
         }
+    except HTTPException:
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        logger.warning("corporate_actions failed for %s: %s", ticker, exc)
+        return {"ticker": ticker, "currency": "INR", "dividends": [], "splits": [], "fetch_failed": True}
 
 
 @router.get("/macro-context/{ticker}")
@@ -817,5 +849,11 @@ def macro_narrative(request: dict):
         company_name = stock.info.get("longName", ticker)
         text = generate_macro_narrative(ticker, company_name, macro_data)
         return {"narrative": text}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        _raise_for_yf(exc)

@@ -216,11 +216,13 @@ def fx_rate_to_price_currency(stock: StockData) -> float:
     if not price_currency or not financial_currency or price_currency == financial_currency:
         return 1.0
 
-    fx_ticker = yf.Ticker(f"{financial_currency}{price_currency}=X", session=_YF_SESSION)
-    fx_history = fx_ticker.history(period="5d")
-    if fx_history.empty:
-        raise ValueError(
-            f"Could not fetch FX rate {financial_currency}->{price_currency} to reconcile "
-            f"financial statement currency with price currency"
-        )
-    return float(fx_history["Close"].iloc[-1])
+    try:
+        fx_ticker = yf.Ticker(f"{financial_currency}{price_currency}=X", session=_YF_SESSION)
+        fx_history = fx_ticker.history(period="5d")
+        if fx_history.empty:
+            logger.warning("FX rate %s->%s unavailable, defaulting to 1.0", financial_currency, price_currency)
+            return 1.0
+        return float(fx_history["Close"].iloc[-1])
+    except Exception as exc:
+        logger.warning("FX rate fetch failed (%s->%s): %s — defaulting to 1.0", financial_currency, price_currency, exc)
+        return 1.0
