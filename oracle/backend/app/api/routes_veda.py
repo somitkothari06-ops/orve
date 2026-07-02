@@ -1,0 +1,684 @@
+"""VEDA API endpoints (§9): multi-stock ranking, sector views, catalyst
+tracking, portfolio aggregation, and the Sovrenn 7-point screen.
+
+All endpoints are synchronous. Batch analysis runs sequentially and reports
+progress via a simple status endpoint — no Celery/Redis needed for the
+single-user case. A large universe (>50 stocks) should be analyzed as a
+background thread; the UI can poll /api/veda/status/{run_id} for progress.
+"""
+
+import logging
+import threading
+from datetime import datetime, timezone
+from dataclasses import asdict
+
+from fastapi import APIRouter, HTTPException, Query
+
+from app.api.schemas import WeightsInput
+from app.api.routes import _run_analysis
+from app.db.models import (
+    VedaCatalystEvent,
+    VedaPortfolioHolding,
+    VedaRankingSnapshot,
+    VedaUniverseStock,
+)
+from app.db.session import get_session
+from app.veda.engine import analyze_one, run_batch_analysis, save_ranking_snapshot
+from app.veda.sovrenn_screen import run_sovrenn_screen, sovrenn_verdict_label
+
+router = APIRouter(prefix="/api/veda")
+logger = logging.getLogger(__name__)
+
+# ─── In-memory batch status (simple; survives no restart) ─────────────
+_batch_progress: dict[str, dict] = {}
+
+
+def _batch_worker(tickers: list[str], run_id: str):
+    """Background worker that runs batch analysis and updates progress."""
+    session = get_session()
+    try:
+        total = len(tickers)
+        for i, ticker in enumerate(tickers):
+            _batch_progress[run_id] = {"status": "running", "done": i, "total": total, "current": ticker}
+            try:
+                result = analyze_one(ticker, run_id)
+                save_ranking_snapshot(session, ticker, run_id, result)
+            except Exception as exc:
+                logger.warning("VEDA batch: %s failed — %s", ticker, exc)
+                # Still save an error snapshot so the UI shows it
+                save_ranking_snapshot(session, ticker, run_id, {"ticker": ticker, "error": str(exc)})
+        _batch_progress[run_id] = {"status": "done", "done": total, "total": total, "current": None}
+    finally:
+        session.close()
+
+
+# ─── Universe management (user-isolated) ────────────────────────────────
+# Every universe endpoint requires a user_id (auto-generated UUID stored in
+# localStorage). New users start with an empty universe.
+
+DEFAULT_USER_ID = "default"
+
+
+@router.get("/universe")
+def list_universe(user_id: str = Query(default=DEFAULT_USER_ID)):
+    """All stocks in the user's VEDA research universe."""
+    session = get_session()
+    try:
+        rows = (
+            session.query(VedaUniverseStock)
+            .filter_by(user_id=user_id, is_active=1)
+            .order_by(VedaUniverseStock.ticker)
+            .all()
+        )
+        return {"stocks": [{"ticker": r.ticker, "company_name": r.company_name, "sector": r.sector,
+                            "notes": r.notes, "added_at": r.added_at.isoformat(),
+                            "last_analyzed_at": r.last_analyzed_at.isoformat() if r.last_analyzed_at else None}
+                           for r in rows]}
+    finally:
+        session.close()
+
+
+@router.post("/universe")
+def add_to_universe(
+    user_id: str = Query(default=DEFAULT_USER_ID),
+    ticker: str = Query(...),
+    company_name: str = Query(None),
+    sector: str = Query(None),
+    notes: str = Query(None),
+):
+    """Add one stock to the user's universe. Idempotent — re-adding updates metadata."""
+    session = get_session()
+    try:
+        existing = session.get(VedaUniverseStock, (user_id, ticker))
+        if existing:
+            if company_name is not None: existing.company_name = company_name
+            if sector is not None: existing.sector = sector
+            if notes is not None: existing.notes = notes
+            existing.is_active = 1
+        else:
+            existing = VedaUniverseStock(
+                user_id=user_id, ticker=ticker,
+                company_name=company_name, sector=sector,
+                notes=notes, added_at=datetime.now(timezone.utc),
+            )
+            session.add(existing)
+        session.commit()
+        return {"status": "added", "ticker": ticker}
+    finally:
+        session.close()
+
+
+@router.delete("/universe/{ticker}")
+def remove_from_universe(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Soft-delete a stock from the user's universe (sets is_active=0)."""
+    session = get_session()
+    try:
+        row = session.get(VedaUniverseStock, (user_id, ticker))
+        if row:
+            row.is_active = 0
+            session.commit()
+        return {"status": "removed", "ticker": ticker}
+    finally:
+        session.close()
+
+
+# ─── Batch analysis ───────────────────────────────────────────────────
+
+@router.post("/analyze")
+def trigger_batch_analysis(user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Run ORACLE analysis on all active stocks in the user's universe. Returns a
+    run_id immediately — the analysis runs in the background. Poll
+    /api/veda/status/{run_id} for completion."""
+    session = get_session()
+    try:
+        tickers = [r.ticker for r in session.query(VedaUniverseStock)
+                   .filter_by(user_id=user_id, is_active=1).all()]
+        if not tickers:
+            raise HTTPException(status_code=400, detail="Universe is empty — add stocks first")
+    finally:
+        session.close()
+
+    from datetime import datetime as dt
+    run_id = dt.now(timezone.utc).strftime("run_%Y%m%d_%H%M%S")
+    _batch_progress[run_id] = {"status": "starting", "done": 0, "total": len(tickers), "current": None}
+    t = threading.Thread(target=_batch_worker, args=(tickers, run_id), daemon=True)
+    t.start()
+    return {"run_id": run_id, "total_stocks": len(tickers), "status": "started"}
+
+
+@router.get("/analyze/status/{run_id}")
+def batch_status(run_id: str):
+    """Poll batch analysis progress."""
+    progress = _batch_progress.get(run_id)
+    if progress is None:
+        # Check if results exist for this run (completed before restart)
+        session = get_session()
+        try:
+            count = session.query(VedaRankingSnapshot).filter_by(run_id=run_id).count()
+            if count > 0:
+                progress = {"status": "done", "done": count, "total": count, "current": None}
+            else:
+                raise HTTPException(status_code=404, detail=f"Unknown run_id: {run_id}")
+        finally:
+            session.close()
+    return progress
+
+
+@router.post("/analyze/one/{ticker}")
+def analyze_one_stock(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Run ORACLE analysis on one stock immediately and save to latest run."""
+    session = get_session()
+    try:
+        run_id = datetime.now(timezone.utc).strftime("run_%Y%m%d_%H%M%S")
+        result = analyze_one(ticker, run_id)
+        save_ranking_snapshot(session, ticker, run_id, result)
+        if result.get("error"):
+            return {"ticker": ticker, "status": "error", "error": result["error"]}
+        # Add to universe if not already
+        existing = session.get(VedaUniverseStock, (user_id, ticker))
+        if not existing:
+            session.add(VedaUniverseStock(user_id=user_id, ticker=ticker,
+                                          company_name=result.get("company_name"),
+                                          added_at=datetime.now(timezone.utc)))
+            session.commit()
+        return {"ticker": ticker, "status": "analyzed", "upside_pct": result.get("upside_pct")}
+    finally:
+        session.close()
+
+
+# ─── Ranking & Sovrenn screen ─────────────────────────────────────────
+
+@router.get("/ranking")
+def get_ranking(
+    run_id: str = Query(None),
+    sort_by: str = Query("upside_pct"),
+    sort_dir: str = Query("desc"),
+    min_upside: float = Query(None),
+    sector_filter: str = Query(default=None),
+):
+    """Rank all analyzed stocks. Returns a table with sovrenn screen results
+    attached. Defaults to the most recent run_id if not specified."""
+    session = get_session()
+    try:
+        if run_id is None:
+            latest = session.query(VedaRankingSnapshot.run_id).order_by(
+                VedaRankingSnapshot.analyzed_at.desc()).first()
+            if latest is None:
+                return {"stocks": [], "run_id": None}
+            run_id = latest[0]
+
+        query = session.query(VedaRankingSnapshot).filter_by(run_id=run_id)
+        if sector_filter:
+            query = query.filter(VedaRankingSnapshot.sector == sector_filter)
+
+        rows = query.all()
+        stocks = []
+        for r in rows:
+            sovrenn = run_sovrenn_screen(r.raw_analysis) if r.raw_analysis and not r.is_error else None
+            sovrenn_dict = asdict(sovrenn) if sovrenn else None
+            # Derived display fields — used directly by the ranking table UI
+            total_applicable = sovrenn.total_applicable if sovrenn else 0
+            passes = sovrenn.passes if sovrenn else 0
+            screen_score = round(passes / total_applicable * 100) if total_applicable > 0 else None
+            upside = r.upside_pct or 0
+            valuation_band = "undervalued" if upside > 15 else "overvalued" if upside < -5 else "fair"
+            stocks.append({
+                "ticker": r.ticker,
+                "company_name": r.company_name,
+                "sector": r.sector,
+                "current_price": r.current_price,
+                "fair_value_base": r.fair_value_base,
+                "analyzed_at": r.analyzed_at.isoformat() if r.analyzed_at else None,
+                "upside_pct": r.upside_pct,
+                "margin_of_safety_pct": r.margin_of_safety_pct,
+                "mos_flag": bool(r.mos_flag),
+                "archetype": r.archetype,
+                "annualized_vol": r.annualized_vol,
+                "signal_score": r.signal_score,
+                "liquidity_reliable": bool(r.liquidity_reliable),
+                "error": r.error,
+                "sovrenn": sovrenn_dict,
+                # Flat convenience fields consumed by RankingTable.jsx
+                "screen_score": screen_score,
+                "valuation_band": valuation_band,
+                "ytd_return": None,   # not computable without per-stock YTD history; placeholder
+            })
+
+        # Sort
+        rev = sort_dir == "desc"
+        if sort_by == "ticker":
+            stocks.sort(key=lambda x: x.get("ticker", ""), reverse=rev)
+        else:
+            stocks.sort(key=lambda x: x.get(sort_by, 0) or 0, reverse=rev)
+
+        if min_upside is not None:
+            stocks = [s for s in stocks if (s.get("upside_pct") or 0) >= min_upside]
+
+        scores = [s["screen_score"] for s in stocks if s["screen_score"] is not None]
+        scores.sort()
+        median_score = scores[len(scores) // 2] if scores else None
+        vols = [s["annualized_vol"] for s in stocks if s["annualized_vol"] is not None]
+        avg_vol = round(sum(vols) / len(vols) * 100, 1) if vols else None
+
+        return {"stocks": stocks, "run_id": run_id, "count": len(stocks),
+                "median_screen_score": median_score, "system_volatility": avg_vol}
+    finally:
+        session.close()
+
+
+@router.get("/ranking/sectors")
+def sector_aggregation(run_id: str = Query(None)):
+    """Aggregate ranking results by sector for the sector view."""
+    ranking = get_ranking(run_id=run_id, sort_by="upside_pct", sort_dir="desc", min_upside=None, sector_filter=None)
+    stocks = ranking.get("stocks", [])
+    sectors: dict[str, dict] = {}
+    for s in stocks:
+        sec = s.get("sector") or "Unknown"
+        if sec not in sectors:
+            sectors[sec] = {"sector": sec, "stocks": [], "count": 0, "avg_upside": 0,
+                            "total_mos_flags": 0, "n_bullish": 0, "n_bearish": 0,
+                            "gates_passed": 0, "gates_total": 0}
+        g = sectors[sec]
+        g["stocks"].append(s["ticker"])
+        g["count"] += 1
+        g["avg_upside"] += (s.get("upside_pct") or 0)
+        if s.get("mos_flag"): g["total_mos_flags"] += 1
+        if s.get("signal_score") == "bullish": g["n_bullish"] += 1
+        if s.get("signal_score") == "bearish": g["n_bearish"] += 1
+        checks = s.get("sovrenn", {}).get("checks", []) if isinstance(s.get("sovrenn"), dict) else []
+        for c in checks:
+            g["gates_total"] += 1
+            if c.get("result") == "pass":
+                g["gates_passed"] += 1
+
+    for g in sectors.values():
+        if g["count"] > 0:
+            g["avg_upside"] = round(g["avg_upside"] / g["count"], 1)
+
+    return {"sectors": sorted(sectors.values(), key=lambda x: x["avg_upside"], reverse=True),
+            "run_id": ranking.get("run_id")}
+
+
+# ─── Catalyst tracker ─────────────────────────────────────────────────
+
+@router.get("/catalysts")
+def list_catalysts(ticker: str = Query(None)):
+    """List catalyst events. Optionally filter by ticker."""
+    session = get_session()
+    try:
+        q = session.query(VedaCatalystEvent)
+        if ticker:
+            q = q.filter_by(ticker=ticker)
+        rows = q.order_by(VedaCatalystEvent.event_date.desc()).all()
+        return {"catalysts": [{
+            "id": r.id, "ticker": r.ticker, "event_type": r.event_type,
+            "headline": r.headline, "description": r.description,
+            "source_url": r.source_url, "event_date": r.event_date,
+            "estimated_value_inr": r.estimated_value_inr, "materiality": r.materiality,
+            "created_at": r.created_at.isoformat(),
+        } for r in rows]}
+    finally:
+        session.close()
+
+
+@router.post("/catalysts")
+def add_catalyst(
+    ticker: str = Query(...),
+    event_type: str = Query(...),
+    headline: str = Query(...),
+    description: str = Query(None),
+    source_url: str = Query(None),
+    event_date: str = Query(None),
+    estimated_value_inr: float = Query(None),
+    materiality: str = Query(None),
+):
+    """Log a catalyst event for a stock."""
+    session = get_session()
+    try:
+        ev = VedaCatalystEvent(
+            ticker=ticker, event_type=event_type, headline=headline,
+            description=description, source_url=source_url,
+            event_date=event_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            estimated_value_inr=estimated_value_inr, materiality=materiality,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(ev)
+        session.commit()
+        return {"status": "added", "id": ev.id}
+    finally:
+        session.close()
+
+
+# ─── Portfolio holdings ────────────────────────────────────────────────
+
+@router.get("/portfolio")
+def portfolio_summary(run_id: str = Query(None)):
+    """Aggregate portfolio holdings with current ranking data."""
+    session = get_session()
+    try:
+        holdings = session.query(VedaPortfolioHolding).all()
+        if not holdings:
+            return {"holdings": [], "total_value": 0, "total_cost": 0, "unrealised_pnl": 0,
+                    "sector_exposure": {}, "top_holdings": []}
+
+        # Get latest ranking run for current prices
+        if run_id is None:
+            latest = session.query(VedaRankingSnapshot.run_id).order_by(
+                VedaRankingSnapshot.analyzed_at.desc()).first()
+            run_id = latest[0] if latest else None
+
+        tickers = [h.ticker for h in holdings]
+        rankings = {}
+        if run_id:
+            for r in session.query(VedaRankingSnapshot).filter(
+                    VedaRankingSnapshot.run_id == run_id,
+                    VedaRankingSnapshot.ticker.in_(tickers)).all():
+                rankings[r.ticker] = r
+
+        result_holdings = []
+        total_value = 0
+        total_cost = 0
+        sector_exposure: dict[str, float] = {}
+
+        for h in holdings:
+            r = rankings.get(h.ticker)
+            current_price = r.current_price if r else None
+            value = (current_price * h.shares) if current_price and h.shares else 0
+            cost = (h.avg_cost_per_share * h.shares) if h.avg_cost_per_share and h.shares else 0
+            total_value += value
+            total_cost += cost
+
+            sec = r.sector if r else "Unknown"
+            sector_exposure[sec] = sector_exposure.get(sec, 0) + value
+
+            result_holdings.append({
+                "ticker": h.ticker,
+                "shares": h.shares,
+                "avg_cost": h.avg_cost_per_share,
+                "current_price": current_price,
+                "current_value": value,
+                "total_cost": cost,
+                "unrealised_pnl": value - cost if value and cost else None,
+                "unrealised_pnl_pct": ((value - cost) / cost * 100) if value and cost and cost > 0 else None,
+                "upside_pct": r.upside_pct if r else None,
+                "sector": sec,
+                "signal_score": r.signal_score if r else None,
+            })
+
+        top_holdings = sorted(result_holdings, key=lambda x: x.get("current_value", 0) or 0, reverse=True)[:5]
+        return {
+            "holdings": result_holdings,
+            "top_holdings": top_holdings,
+            "total_value": total_value,
+            "total_cost": total_cost,
+            "unrealised_pnl": total_value - total_cost if total_value and total_cost else 0,
+            "sector_exposure": {k: {"value": v, "pct": (v / total_value * 100) if total_value else 0}
+                                for k, v in sector_exposure.items()},
+        }
+    finally:
+        session.close()
+
+
+@router.post("/portfolio/holdings")
+def add_holding(
+    ticker: str = Query(...),
+    shares: float = Query(...),
+    avg_cost_per_share: float = Query(None),
+    notes: str = Query(None),
+):
+    """Add or update a portfolio holding. Upserts on ticker."""
+    session = get_session()
+    try:
+        existing = session.get(VedaPortfolioHolding, ticker)
+        now = datetime.now(timezone.utc)
+        if existing:
+            existing.shares = shares
+            if avg_cost_per_share is not None: existing.avg_cost_per_share = avg_cost_per_share
+            if notes is not None: existing.notes = notes
+            existing.updated_at = now
+        else:
+            existing = VedaPortfolioHolding(ticker=ticker, shares=shares,
+                                            avg_cost_per_share=avg_cost_per_share,
+                                            notes=notes, added_at=now, updated_at=now)
+            session.add(existing)
+        session.commit()
+        return {"status": "saved", "ticker": ticker}
+    finally:
+        session.close()
+
+
+@router.delete("/portfolio/holdings/{ticker}")
+def remove_holding(ticker: str):
+    """Remove a portfolio holding."""
+    session = get_session()
+    try:
+        row = session.get(VedaPortfolioHolding, ticker)
+        if row:
+            session.delete(row)
+            session.commit()
+        return {"status": "removed", "ticker": ticker}
+    finally:
+        session.close()
+
+
+# ─── Phase 5: Quality gate ─────────────────────────────────────────────
+
+@router.get("/quality-gate/{ticker}")
+def quality_gate(ticker: str):
+    """Run the quality gate for a single ticker."""
+    from app.veda.quality_gate import run_quality_gate
+    result = run_quality_gate(ticker)
+    return result.to_dict()
+
+
+# ─── Phase 5: Hunting ground ───────────────────────────────────────────
+
+@router.get("/hunting-ground/{ticker}")
+def hunting_ground(ticker: str, min_cr: float = Query(500.0), max_cr: float = Query(5000.0)):
+    """Check if a stock falls in the hunting ground market-cap band."""
+    from app.veda.hunting_ground import check_hunting_ground
+    import yfinance as yf
+    mc = None
+    try:
+        info = yf.Ticker(ticker).info or {}
+        mc_raw = info.get("marketCap")
+        if mc_raw:
+            mc = mc_raw / 1e7
+    except Exception:
+        pass
+    result = check_hunting_ground(ticker, market_cap_cr=mc, min_cr=min_cr, max_cr=max_cr)
+    return result.to_dict()
+
+
+# ─── Phase 5: Position sizing ──────────────────────────────────────────
+
+@router.post("/position-size")
+def position_size(
+    ticker: str = Query(...),
+    portfolio_value: float = Query(1_000_000),
+    current_position_pct: float = Query(0.0),
+    current_sector_pct: float = Query(0.0),
+):
+    """Compute ¼-Kelly position size for a ticker."""
+    from app.veda.position_sizing import PositionSizingInput, compute_position_size
+    from app.api.routes import _run_analysis
+    from app.veda.engine import _load_saved_weights
+
+    analysis = _run_analysis(ticker, _load_saved_weights(ticker))
+    b = analysis.get("blended", {})
+    cone = analysis.get("volatility_cone", {})
+    mos = b.get("margin_of_safety_pct")
+    vol = cone.get("annualized_volatility")
+    liq = analysis.get("liquidity", {}).get("reliable")
+
+    inp = PositionSizingInput(
+        ticker=ticker,
+        margin_of_safety_pct=mos,
+        annualized_vol=vol,
+        liquidity_reliable=liq,
+        portfolio_value=portfolio_value,
+        current_position_pct=current_position_pct,
+        current_sector_pct=current_sector_pct,
+    )
+    result = compute_position_size(inp)
+    return result.to_dict()
+
+
+# ─── Phase 5: Rotation logic ───────────────────────────────────────────
+
+@router.get("/rotation/{ticker}")
+def rotation_check(ticker: str):
+    """Evaluate rotation signal for a ticker."""
+    from app.veda.rotation import evaluate_rotation, suggest_rotation_candidates
+    from app.api.routes import _run_analysis
+    from app.veda.engine import _load_saved_weights
+
+    analysis = _run_analysis(ticker, _load_saved_weights(ticker))
+    b = analysis.get("blended", {})
+    signal = evaluate_rotation(
+        ticker=ticker,
+        current_price=analysis.get("current_price"),
+        fair_value=b.get("base"),
+        upside_pct=b.get("upside_pct_base"),
+    )
+    return {"signal": signal.detail, "rotation_candidates": []}
+
+
+# ─── Phase 5: Calibration ──────────────────────────────────────────────
+
+@router.get("/calibration")
+def calibration_readout():
+    """Compute calibration readout against benchmarks."""
+    from app.veda.calibration import compute_calibration
+
+    session = get_session()
+    try:
+        holdings = session.query(VedaPortfolioHolding).all()
+        latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
+            VedaRankingSnapshot.analyzed_at.desc()).first()
+        snapshots = []
+        if latest_run:
+            snapshots = session.query(VedaRankingSnapshot).filter_by(run_id=latest_run[0]).all()
+        result = compute_calibration(
+            [{"ticker": h.ticker, "current_value": 0, "cost_basis": 0} for h in holdings],
+            [{"ticker": s.ticker, "upside_pct": s.upside_pct, "mos_flag": bool(s.mos_flag)} for s in snapshots],
+        )
+        return result.to_dict()
+    finally:
+        session.close()
+
+
+# ─── Phase 6: Reporting (EOD / EOW / Macro) ────────────────────────────
+
+@router.get("/report/eod")
+def eod_report():
+    """End-of-day portfolio report with live portfolio data."""
+    from app.veda.reporting import build_eod_report
+    try:
+        session = get_session()
+    except Exception:
+        return {"portfolio_value": None, "daily_pnl": None, "top_gainers": [], "top_losers": [], "market_movers": [], "variance_flags": []}
+    try:
+        holdings = session.query(VedaPortfolioHolding).all()
+        latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
+            VedaRankingSnapshot.analyzed_at.desc()).first()
+        snapshots = []
+        if latest_run:
+            snapshots = session.query(VedaRankingSnapshot).filter_by(run_id=latest_run[0]).all()
+        rankings = {s.ticker: s for s in snapshots}
+        portfolio_holdings = []
+        for h in holdings:
+            r = rankings.get(h.ticker)
+            current_price = r.current_price if r else None
+            value = (current_price * h.shares) if current_price and h.shares else 0
+            cost = (h.avg_cost_per_share * h.shares) if h.avg_cost_per_share and h.shares else 0
+            portfolio_holdings.append({
+                "ticker": h.ticker, "company_name": h.ticker,
+                "current_value": value, "cost_basis": cost,
+            })
+        result = build_eod_report(
+            portfolio_holdings,
+            [{"ticker": s.ticker, "upside_pct": s.upside_pct, "current_price": s.current_price} for s in snapshots],
+        )
+        return result.to_dict()
+    except Exception:
+        return {"portfolio_value": None, "daily_pnl": None, "top_gainers": [], "top_losers": [], "market_movers": [], "variance_flags": []}
+    finally:
+        session.close()
+
+
+@router.get("/report/eow")
+def eow_report():
+    """End-of-week portfolio report with live portfolio data."""
+    from app.veda.reporting import build_eow_report
+    try:
+        session = get_session()
+    except Exception:
+        return {"portfolio_value": None, "weekly_pnl": None, "gainers": [], "losers": [], "variance_flags": []}
+    try:
+        holdings = session.query(VedaPortfolioHolding).all()
+        latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
+            VedaRankingSnapshot.analyzed_at.desc()).first()
+        snapshots = []
+        if latest_run:
+            snapshots = session.query(VedaRankingSnapshot).filter_by(run_id=latest_run[0]).all()
+        rankings = {s.ticker: s for s in snapshots}
+        portfolio_holdings = []
+        for h in holdings:
+            r = rankings.get(h.ticker)
+            current_price = r.current_price if r else None
+            value = (current_price * h.shares) if current_price and h.shares else 0
+            cost = (h.avg_cost_per_share * h.shares) if h.avg_cost_per_share and h.shares else 0
+            portfolio_holdings.append({
+                "ticker": h.ticker, "company_name": h.ticker,
+                "current_value": value, "cost_basis": cost, "sector": r.sector if r else "Other",
+            })
+        result = build_eow_report(
+            portfolio_holdings,
+            [{"ticker": s.ticker, "upside_pct": s.upside_pct, "current_price": s.current_price} for s in snapshots],
+        )
+        return result.to_dict()
+    except Exception:
+        return {"portfolio_value": None, "weekly_pnl": None, "gainers": [], "losers": [], "variance_flags": []}
+    finally:
+        session.close()
+
+
+@router.get("/report/macro")
+def macro_report():
+    """Macro market snapshot."""
+    from app.veda.reporting import build_macro_report
+    try:
+        result = build_macro_report()
+        return result.to_dict()
+    except Exception:
+        return {"nifty_level": None, "sensex_level": None, "usdinr": None, "macro_indicators": []}
+
+
+# ─── Bucket A: Sector-relative valuation ────────────────────────────────
+
+@router.get("/sector-relative")
+def sector_relative(run_id: str = Query(None)):
+    """Compare each stock's trailing PE to its sector median."""
+    from app.veda.intel import sector_relative_valuations
+    results = sector_relative_valuations(run_id)
+    return {"stocks": results, "count": len(results)}
+
+
+# ─── Bucket A: Historical valuation bands ───────────────────────────────
+
+@router.get("/valuation-bands/{ticker}")
+def valuation_bands_endpoint(ticker: str):
+    """5-year PE/PB historical bands for a ticker."""
+    from app.veda.intel import valuation_bands
+    return valuation_bands(ticker)
+
+
+# ─── Bucket A: Watchlist alert flags ────────────────────────────────────
+
+@router.get("/alerts")
+def watchlist_alerts_endpoint():
+    """What changed since the last ranking run."""
+    from app.veda.intel import watchlist_alerts
+    alerts = watchlist_alerts()
+    return {"alerts": alerts, "count": len(alerts)}

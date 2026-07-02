@@ -1,0 +1,215 @@
+"""Free-tier market data fetched via yfinance. The only network calls in this
+module are to Yahoo Finance; nothing else reaches the network from here.
+
+Split/bonus adjustment (§4.6):
+  auto_adjust=True in the history() call adjusts historical prices for splits
+  AND dividends, so indicators (RSI, MACD, moving averages, volatility) are
+  computed on a continuous series. Without adjustment, a 2:1 split would cause
+  an artificial 50% price drop on the ex-date that RSI/MACD would misread as a
+  signal, and dividend-adjusted returns are what matters for volatility.
+  yfinance's adjust *does* handle both (verified against known split events).
+  The share count from financial statements (diluted/basic) is already post-
+  split, so per-share math and the adjusted price series are consistent.
+
+jugaad-data fallback (NSE stocks only):
+  When yfinance is rate-limited or returns an empty history for a .NS ticker,
+  _fetch_price_history_jugaad() hits NSE directly via jugaad-data. This covers
+  the most common failure mode (rate-limit during heavy usage) without requiring
+  a paid data subscription. jugaad-data only covers NSE equities, so the fallback
+  is skipped for non-.NS tickers and non-price data (financials, info) still comes
+  from yfinance.
+"""
+
+import logging
+import threading
+import time
+import warnings
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+import pandas as pd
+import yfinance as yf
+
+logger = logging.getLogger(__name__)
+
+# ── In-process StockData cache ────────────────────────────────────────────────
+# Avoids re-fetching 5 years of OHLCV + financials on every /analyze call for
+# the same ticker within a short window. TTL is conservative (20 min) so intraday
+# price refreshes still see fresh data while eliminating the most common case:
+# the user adjusting weights/assumptions and hitting "recompute" repeatedly.
+_STOCK_CACHE: dict[str, tuple[float, "StockData"]] = {}  # key → (expires_at, data)
+_STOCK_CACHE_TTL = 20 * 60  # 20 minutes
+_STOCK_CACHE_LOCK = threading.Lock()
+
+DEFAULT_TICKER = "INFY.NS"
+
+# Approximate trading days per period string — used to compute the date range
+# for jugaad-data which requires explicit from/to dates rather than a period.
+_PERIOD_TO_DAYS = {
+    "1mo": 35, "3mo": 95, "6mo": 185,
+    "1y": 370, "2y": 740, "3y": 1100,
+    "5y": 1830, "10y": 3660, "max": 5000,
+}
+
+
+@dataclass
+class StockData:
+    ticker: str
+    price_history: pd.DataFrame
+    info: dict
+    financials: pd.DataFrame
+    balance_sheet: pd.DataFrame
+    cashflow: pd.DataFrame
+    quarterly_financials: pd.DataFrame
+
+
+def _fetch_price_history_jugaad(symbol: str, period: str) -> pd.DataFrame:
+    """Fetch OHLCV from NSE directly via jugaad-data.
+
+    Returns a DataFrame with the same shape yfinance.history() produces:
+    DatetimeIndex named "Date", columns Open/High/Low/Close/Volume,
+    with Dividends and Stock Splits columns set to 0 (jugaad-data doesn't
+    provide them, but downstream code expects the columns to exist).
+
+    Returns an empty DataFrame on any failure so the caller can decide
+    whether to raise or degrade.
+    """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # suppress numpy datetime64 warning
+            from jugaad_data.nse import stock_df  # type: ignore[import]
+
+        days = _PERIOD_TO_DAYS.get(period, 1830)
+        to_date = date.today()
+        from_date = to_date - timedelta(days=days)
+
+        df = stock_df(symbol=symbol, from_date=from_date, to_date=to_date, series="EQ")
+        if df is None or df.empty:
+            return pd.DataFrame()
+
+        # Normalise to yfinance column names
+        df = df.rename(columns={"DATE": "Date", "OPEN": "Open", "HIGH": "High",
+                                 "LOW": "Low", "CLOSE": "Close", "VOLUME": "Volume"})
+        df = df[["Date", "Open", "High", "Low", "Close", "Volume"]].copy()
+        df["Dividends"] = 0.0
+        df["Stock Splits"] = 0.0
+
+        # jugaad-data timestamps are 18:30 UTC (= midnight IST); normalise to midnight
+        # so the Date index matches yfinance's format (2025-06-30 00:00:00)
+        df["Date"] = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
+        df = df.set_index("Date").sort_index()
+        return df
+
+    except Exception as exc:
+        logger.warning("jugaad-data fallback failed for %s: %s", symbol, exc)
+        return pd.DataFrame()
+
+
+def _cache_key(ticker: str, period: str) -> str:
+    return f"{ticker.upper()}::{period}"
+
+
+def fetch_stock_data(ticker: str = DEFAULT_TICKER, period: str = "2y") -> StockData:
+    """Pull daily price history and financial statements for one ticker.
+
+    Raises if yfinance returns no price history (e.g. bad ticker, no
+    connectivity) so callers see a clear failure instead of a silent gap.
+
+    Financial statement fetches (info, financials, balance_sheet, cashflow)
+    are parallelised via a thread pool to cut wall-clock time — each one is
+    an independent HTTP round-trip to Yahoo Finance.
+
+    quarterly_financials feeds the TTM-vs-trailing-4-quarters reconciliation
+    check (§4.8) — same source (yfinance), just a different statement
+    granularity, fetched alongside the rest so the ingest layer can check it
+    without a second round trip later.
+    """
+    # Check in-process cache first
+    key = _cache_key(ticker, period)
+    with _STOCK_CACHE_LOCK:
+        if key in _STOCK_CACHE:
+            expires_at, cached = _STOCK_CACHE[key]
+            if time.monotonic() < expires_at:
+                logger.debug("fetch_stock_data cache hit: %s", key)
+                return cached
+
+    yf_ticker = yf.Ticker(ticker)
+
+    price_history = pd.DataFrame()
+    yf_error = None
+    try:
+        price_history = yf_ticker.history(period=period, interval="1d", auto_adjust=True)
+    except Exception as exc:
+        yf_error = exc
+
+    # Fallback: try jugaad-data for NSE stocks when yfinance is rate-limited or returns nothing
+    is_nse = ticker.upper().endswith(".NS")
+    if (price_history.empty or yf_error is not None) and is_nse:
+        symbol = ticker.rsplit(".", 1)[0].upper()
+        jugaad_history = _fetch_price_history_jugaad(symbol, period)
+        if not jugaad_history.empty:
+            logger.info("jugaad-data fallback succeeded for %s (%d rows)", ticker, len(jugaad_history))
+            price_history = jugaad_history
+
+    if price_history.empty:
+        if yf_error is not None:
+            raise yf_error
+        raise ValueError(f"No price history returned for {ticker!r}")
+
+    # Fetch info, financials, balance_sheet, cashflow, quarterly in parallel
+    fields = {"info", "financials", "balance_sheet", "cashflow", "quarterly_financials"}
+    results = {}
+
+    def _fetch(attr: str):
+        try:
+            val = getattr(yf_ticker, attr)
+            return attr, val
+        except Exception:
+            return attr, (pd.DataFrame() if "financials" in attr or "sheet" in attr or "cashflow" in attr else {})
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(_fetch, attr) for attr in fields]
+        for fut in as_completed(futures):
+            attr, val = fut.result()
+            results[attr] = val
+
+    result = StockData(
+        ticker=ticker,
+        price_history=price_history,
+        info=results.get("info", {}),
+        financials=results.get("financials", pd.DataFrame()),
+        balance_sheet=results.get("balance_sheet", pd.DataFrame()),
+        cashflow=results.get("cashflow", pd.DataFrame()),
+        quarterly_financials=results.get("quarterly_financials", pd.DataFrame()),
+    )
+    with _STOCK_CACHE_LOCK:
+        _STOCK_CACHE[key] = (time.monotonic() + _STOCK_CACHE_TTL, result)
+    return result
+
+
+def latest_price(stock: StockData) -> float:
+    return float(stock.price_history["Close"].iloc[-1])
+
+
+def fx_rate_to_price_currency(stock: StockData) -> float:
+    """yfinance reports some tickers' price in one currency (e.g. INR for
+    an `.NS` listing) but the underlying financial statements in another
+    (e.g. USD), since the parent company reports in USD. Detect that
+    mismatch and return the conversion rate from financial-statement
+    currency to price currency, fetched live from Yahoo's FX ticker.
+    Returns 1.0 when there is no mismatch.
+    """
+    price_currency = stock.info.get("currency")
+    financial_currency = stock.info.get("financialCurrency")
+    if not price_currency or not financial_currency or price_currency == financial_currency:
+        return 1.0
+
+    fx_ticker = yf.Ticker(f"{financial_currency}{price_currency}=X")
+    fx_history = fx_ticker.history(period="5d")
+    if fx_history.empty:
+        raise ValueError(
+            f"Could not fetch FX rate {financial_currency}->{price_currency} to reconcile "
+            f"financial statement currency with price currency"
+        )
+    return float(fx_history["Close"].iloc[-1])

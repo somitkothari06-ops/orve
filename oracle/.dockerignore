@@ -1,0 +1,19 @@
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/dist
+**/build
+backend/.venv
+frontend/node_modules
+data/*.db
+.git
+.env
+*.log
+.DS_Store
+_trash/
+# third-party research reference copies — never ship in the image
+ACME_Solar_HSBC_Initiation_13Apr2026.md
+LG electrical.md
+Sovrenn_Times_06_Dec_2023.md
+axis.md

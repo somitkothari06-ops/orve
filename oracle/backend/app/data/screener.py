@@ -1,0 +1,415 @@
+"""Best-effort screener.in ingestion (ORVE roadmap Phase 3 §3).
+
+screener.in has no public API. This module scrapes it for data yfinance
+doesn't give cleanly for Indian stocks — shareholding trends (promoter/FII/DII)
+and ROCE — and degrades gracefully: any fetch or parse failure returns a
+result with everything missing, never a fabricated number. Caching (6h) and a
+minimum 2-second gap between live requests keep this a light, infrequent
+caller rather than a load generator.
+
+All load-bearing figures are extracted with BeautifulSoup selectors against
+specific table IDs (structured parsing), never by handing the page text to an
+LLM. Per the IP rule, this module reads numeric financial/shareholding data
+only — it never stores or reproduces any third-party prose/analysis.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+
+import requests
+from bs4 import BeautifulSoup
+
+import dataclasses
+
+from app.data.canonical import ReconciliationCheck, crore_to_rupees, reconcile
+from app.data.contract import Datum, Unit, missing, promote_to_verified, third_party_datum
+from app.db.models import ScreenerCache
+from app.db.session import get_session
+
+BASE_URL = "https://www.screener.in/company"
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+REQUEST_TIMEOUT_SECONDS = 15
+MIN_REQUEST_GAP_SECONDS = 2.0
+CACHE_TTL_HOURS = 6
+FAILURE_CACHE_TTL_MINUTES = 15  # retry sooner after a failure than after a success
+
+_last_request_at: float = 0.0
+_NO_CACHE = object()
+
+
+@dataclass
+class ScreenerResult:
+    promoter_holding_pct: Datum
+    fii_holding_pct: Datum
+    dii_holding_pct: Datum
+    public_holding_pct: Datum
+    roce_pct: Datum
+    roe_pct: Datum
+    shareholding_as_of: date | None
+    fetch_failed: bool
+    fetch_failed_reason: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "promoter_holding_pct": self.promoter_holding_pct.to_dict(),
+            "fii_holding_pct": self.fii_holding_pct.to_dict(),
+            "dii_holding_pct": self.dii_holding_pct.to_dict(),
+            "public_holding_pct": self.public_holding_pct.to_dict(),
+            "roce_pct": self.roce_pct.to_dict(),
+            "roe_pct": self.roe_pct.to_dict(),
+            "fetch_failed": self.fetch_failed,
+            "fetch_failed_reason": self.fetch_failed_reason,
+        }
+
+
+def _failed_result(reason: str) -> ScreenerResult:
+    today = date.today()
+    blank = lambda label, unit=Unit.RATIO: missing(label, reason, unit, today)
+    return ScreenerResult(blank("promoter_holding_pct"), blank("fii_holding_pct"), blank("dii_holding_pct"),
+                          blank("public_holding_pct"), blank("roce_pct"), blank("roe_pct"),
+                          shareholding_as_of=None, fetch_failed=True, fetch_failed_reason=reason)
+
+
+# Known non-numeric noise screener.in cells legitimately contain. Anything
+# else alphabetic in a cell means it is NOT a clean numeric figure — reject
+# rather than silently strip-and-parse, which would treat injected/garbage
+# text containing digits as a real number (data-integrity, not LLM injection,
+# but the same "never trust embedded content as fact" principle applies).
+_KNOWN_NOISE = re.compile(r"₹|cr\.?|%|,|\s", re.IGNORECASE)
+
+
+def _to_float(text: str) -> float | None:
+    """Parse a screener.in cell like '14.38%', '₹ 4,22,475 Cr.', '1,041' into
+    a plain float. Returns None for empty, unparseable, or suspicious cells
+    (anything with leftover letters after stripping known units) — never 0,
+    and never a number coerced out of arbitrary text."""
+    if not text:
+        return None
+    stripped_of_noise = _KNOWN_NOISE.sub("", text)
+    if re.search(r"[A-Za-z]", stripped_of_noise):
+        return None  # leftover letters -> not a clean number, refuse to guess
+    cleaned = re.sub(r"[^\d.\-]", "", stripped_of_noise)
+    if not cleaned or cleaned in {"-", "."}:
+        return None
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _strip_expand_marker(label: str) -> str:
+    return label.replace("+", "").strip()
+
+
+def parse_shareholding_history(soup: BeautifulSoup) -> dict:
+    """Returns all quarters for each category: {label: [{period, value}, ...]}.
+    Used by the Shareholding Pattern Tracker endpoint."""
+    section = soup.select_one("#shareholding")
+    if section is None:
+        return {}
+    table = section.select_one("table")
+    if table is None:
+        return {}
+    rows = table.select("tr")
+    if not rows:
+        return {}
+
+    header_cells = [c.get_text(" ", strip=True) for c in rows[0].select("td,th")]
+    periods = header_cells[1:]  # e.g. ["Jun 2023", "Sep 2023", ...]
+
+    history: dict[str, list] = {}
+    for tr in rows[1:]:
+        cells = [c.get_text(" ", strip=True) for c in tr.select("td,th")]
+        if len(cells) < 2:
+            continue
+        label = _strip_expand_marker(cells[0])
+        values = cells[1:]
+        series = []
+        for period, raw in zip(periods, values):
+            val = _to_float(raw)
+            if val is not None:
+                series.append({"period": period, "value": round(val, 2)})
+        if series:
+            history[label] = series
+    return history
+
+
+def parse_shareholding_table(soup: BeautifulSoup) -> tuple[dict[str, float], str | None]:
+    """Returns ({row_label: latest_value}, latest_period_label). Pure parsing
+    function — no network — so it's unit-testable against a static fixture."""
+    section = soup.select_one("#shareholding")
+    if section is None:
+        return {}, None
+    table = section.select_one("table")
+    if table is None:
+        return {}, None
+
+    rows = table.select("tr")
+    if not rows:
+        return {}, None
+
+    header_cells = [c.get_text(" ", strip=True) for c in rows[0].select("td,th")]
+    period_labels = header_cells[1:]
+    latest_period = period_labels[-1] if period_labels else None
+
+    out: dict[str, float] = {}
+    for tr in rows[1:]:
+        cells = [c.get_text(" ", strip=True) for c in tr.select("td,th")]
+        if len(cells) < 2:
+            continue
+        label = _strip_expand_marker(cells[0])
+        value = _to_float(cells[-1])
+        if value is not None:
+            out[label] = value
+    return out, latest_period
+
+
+def parse_top_ratios(soup: BeautifulSoup) -> dict[str, float]:
+    """Returns {ratio_name: value} from the top quick-ratios block (ROCE,
+    ROE, etc). Pure parsing function."""
+    block = soup.select_one("#top-ratios")
+    if block is None:
+        return {}
+    out: dict[str, float] = {}
+    for li in block.select("li"):
+        label_el = li.select_one(".name") or li
+        value_el = li.select_one(".value, .number") or li
+        label = label_el.get_text(" ", strip=True)
+        # The label/value aren't always cleanly split into separate elements
+        # across screener.in's markup versions; fall back to splitting the
+        # full text on the last numeric run if needed.
+        text = li.get_text(" ", strip=True)
+        for key in ("ROCE", "ROE", "Stock P/E", "Market Cap", "Book Value", "Dividend Yield"):
+            if text.startswith(key):
+                out[key] = _to_float(text[len(key):])
+    return out
+
+
+def _period_label_to_date(label: str | None) -> date | None:
+    """'Mar 2026' -> date(2026, 3, 1). Returns None if unparseable."""
+    if not label:
+        return None
+    try:
+        return datetime.strptime(label.strip(), "%b %Y").date()
+    except ValueError:
+        return None
+
+
+def _parse_page(html: str) -> ScreenerResult:
+    soup = BeautifulSoup(html, "lxml")
+    shareholding, latest_period = parse_shareholding_table(soup)
+    ratios = parse_top_ratios(soup)
+    as_of = _period_label_to_date(latest_period) or date.today()
+
+    def sh(key: str) -> Datum:
+        # screener.in reports shareholding as a percent (e.g. 14.38); Unit.RATIO
+        # is a 0-1 fraction everywhere else in the contract (e.g. return_on_equity
+        # = 0.30 for 30%), so divide by 100 to stay consistent.
+        val = shareholding.get(key)
+        return third_party_datum(val / 100 if val is not None else None, key, Unit.RATIO, as_of)
+
+    def ratio(key: str) -> Datum:
+        val = ratios.get(key)
+        return third_party_datum(val / 100 if val is not None else None, key, Unit.RATIO, date.today())
+
+    return ScreenerResult(
+        promoter_holding_pct=sh("Promoters"),
+        fii_holding_pct=sh("FIIs"),
+        dii_holding_pct=sh("DIIs"),
+        public_holding_pct=sh("Public"),
+        roce_pct=ratio("ROCE"),
+        roe_pct=ratio("ROE"),
+        shareholding_as_of=as_of,
+        fetch_failed=False,
+    )
+
+
+def _respect_rate_limit() -> None:
+    global _last_request_at
+    elapsed = time.monotonic() - _last_request_at
+    if elapsed < MIN_REQUEST_GAP_SECONDS:
+        time.sleep(MIN_REQUEST_GAP_SECONDS - elapsed)
+    _last_request_at = time.monotonic()
+
+
+def _fetch_html(ticker: str) -> str:
+    bare = ticker.split(".")[0]
+    _respect_rate_limit()
+    response = requests.get(
+        f"{BASE_URL}/{bare}/consolidated/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS
+    )
+    if response.status_code == 404:
+        _respect_rate_limit()
+        response = requests.get(f"{BASE_URL}/{bare}/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
+    response.raise_for_status()
+    return response.text
+
+
+def _cache_get(ticker: str) -> dict | None | object:
+    """Returns the cached payload dict, or _NO_CACHE sentinel if there's
+    nothing usable (missing, or expired for its kind). A cached failure
+    (payload=None) expires much sooner than a cached success."""
+    session = get_session()
+    try:
+        row = session.get(ScreenerCache, ticker)
+        if row is None:
+            return _NO_CACHE
+        age = datetime.now(timezone.utc) - row.fetched_at.replace(tzinfo=timezone.utc)
+        ttl = timedelta(minutes=FAILURE_CACHE_TTL_MINUTES) if row.payload is None else timedelta(hours=CACHE_TTL_HOURS)
+        if age > ttl:
+            return _NO_CACHE
+        return row.payload
+    finally:
+        session.close()
+
+
+def _cache_set(ticker: str, payload: dict | None) -> None:
+    session = get_session()
+    try:
+        row = session.get(ScreenerCache, ticker)
+        if row is None:
+            row = ScreenerCache(ticker=ticker, fetched_at=datetime.now(timezone.utc), payload=payload)
+            session.add(row)
+        else:
+            row.fetched_at = datetime.now(timezone.utc)
+            row.payload = payload
+        session.commit()
+    finally:
+        session.close()
+
+
+def _result_from_cached_dict(d: dict) -> ScreenerResult:
+    def datum_from(key: str) -> Datum:
+        c = d[key]
+        return third_party_datum(c["value"], c["label"], Unit(c["unit"]), date.fromisoformat(c["provenance"]["as_of"]))
+
+    return ScreenerResult(
+        datum_from("promoter_holding_pct"), datum_from("fii_holding_pct"), datum_from("dii_holding_pct"),
+        datum_from("public_holding_pct"), datum_from("roce_pct"), datum_from("roe_pct"),
+        shareholding_as_of=None, fetch_failed=False,
+    )
+
+
+def scrape_screener(ticker: str, use_cache: bool = True) -> ScreenerResult:
+    """Best-effort fetch. NEVER raises — any failure (network, HTTP, parse,
+    layout change) returns a result with everything missing and a reason, so
+    the caller treats it exactly like any other missing data (§4.9)."""
+    if use_cache:
+        cached = _cache_get(ticker)
+        if cached is _NO_CACHE:
+            pass
+        elif cached is None:
+            return _failed_result("screener.in fetch failed recently (cached failure, retrying soon)")
+        else:
+            return _result_from_cached_dict(cached)
+
+    try:
+        html = _fetch_html(ticker)
+        result = _parse_page(html)
+    except requests.RequestException as exc:
+        _cache_set(ticker, None)
+        return _failed_result(f"screener.in request failed: {exc}")
+    except Exception as exc:  # noqa: BLE001 — any parse/layout-change failure degrades, never crashes the valuation
+        _cache_set(ticker, None)
+        return _failed_result(f"screener.in parse failed: {exc}")
+
+    _cache_set(ticker, result.to_dict())
+    return result
+
+
+def get_shareholding_pattern(ticker: str) -> dict:
+    """Fetch full shareholding history from Screener.in for the Shareholding tab.
+
+    Returns:
+        {
+          "latest_period": "Mar 2026",
+          "current": {"Promoters": 14.38, "FIIs": 28.45, "DIIs": 43.19, "Public": 13.54, "Others": 0.23},
+          "history": {"Promoters": [{"period": "Jun 2023", "value": 14.94}, ...], ...},
+          "fetch_failed": false,
+          "fetch_failed_reason": null
+        }
+    """
+    try:
+        html = _fetch_html(ticker)
+    except requests.RequestException as exc:
+        return {"fetch_failed": True, "fetch_failed_reason": f"Network error: {exc}", "current": {}, "history": {}}
+    except Exception as exc:
+        return {"fetch_failed": True, "fetch_failed_reason": str(exc), "current": {}, "history": {}}
+
+    try:
+        soup = BeautifulSoup(html, "lxml")
+        history = parse_shareholding_history(soup)
+        latest_map, latest_period = parse_shareholding_table(soup)
+
+        # Build current breakdown for the main four categories we care about
+        MAIN_CATEGORIES = ["Promoters", "FIIs", "DIIs", "Public"]
+        current = {}
+        for cat in MAIN_CATEGORIES:
+            val = latest_map.get(cat)
+            if val is not None:
+                current[cat] = round(val, 2)
+
+        # Include Others if meaningful (> 0.1%)
+        others = latest_map.get("Others")
+        if others and others > 0.1:
+            current["Others"] = round(others, 2)
+
+        # Compute QoQ change for latest quarter vs previous for each category
+        changes = {}
+        for cat, series in history.items():
+            if len(series) >= 2:
+                changes[cat] = round(series[-1]["value"] - series[-2]["value"], 2)
+
+        return {
+            "fetch_failed": False,
+            "fetch_failed_reason": None,
+            "latest_period": latest_period,
+            "current": current,
+            "history": {k: v for k, v in history.items() if k in MAIN_CATEGORIES + ["Others"]},
+            "qoq_change": changes,
+        }
+    except Exception as exc:
+        return {"fetch_failed": True, "fetch_failed_reason": f"Parse error: {exc}", "current": {}, "history": {}}
+
+
+def merge_screener_data(ds, result: ScreenerResult):
+    """Attach screener.in figures to a CompanyDataset. Cross-checks
+    screener's ROE against yfinance's via the canonical reconciliation
+    function: if they tie out, BOTH figures are promoted to
+    independently_verifiable (an independent source confirms each other);
+    if they diverge, both stay company_claim_only, the break is appended to
+    ds.reconciliations, and confidence drops (§4.7, §4.8). A failed scrape
+    leaves the dataset exactly as it was — never fabricates, never overrides."""
+    if result.fetch_failed:
+        return dataclasses.replace(ds, screener_unavailable_reason=result.fetch_failed_reason)
+
+    reconciliations = list(ds.reconciliations)
+    confidence = ds.confidence
+    roce = result.roce_pct
+    roe = result.roe_pct
+    yf_roe = ds.return_on_equity
+
+    if not roe.is_missing and not yf_roe.is_missing:
+        check = reconcile("screener ROE vs yfinance ROE", roe.value, yf_roe.value, tolerance_pct=15.0)
+        reconciliations.append(check)
+        if check.passed:
+            roe = promote_to_verified(roe)
+            yf_roe = promote_to_verified(yf_roe)
+        else:
+            confidence = max(0.0, confidence - 10.0)
+
+    return dataclasses.replace(
+        ds,
+        return_on_equity=yf_roe,
+        reconciliations=reconciliations,
+        confidence=confidence,
+        screener_roce=roce,
+        screener_promoter_pct=result.promoter_holding_pct,
+        screener_fii_pct=result.fii_holding_pct,
+        screener_dii_pct=result.dii_holding_pct,
+        screener_public_pct=result.public_holding_pct,
+    )

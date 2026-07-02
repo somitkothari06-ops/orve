@@ -1,0 +1,634 @@
+import { useEffect, useRef, useState, useCallback } from "react";
+import { TrendingUp, TrendingDown, Scale, ChevronRight, ChevronDown, Info, Save, RotateCcw, Sparkles } from "lucide-react";
+import { motion } from "./motion";
+import { getValuation, recomputeValuation, saveAssumptions, resetAssumptions, getValuationNarrative } from "../api";
+import { fmtNum, fmtPct } from "../format";
+import { renderMarkdownBlocks } from "./ui";
+
+const SLIDERS = [
+  { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital — blended cost of debt & equity", min: 0.05, max: 0.15, step: 0.0025 },
+  { key: "terminal_growth", label: "Terminal Growth", hint: "Long-term growth rate beyond the projection period", min: 0.01, max: 0.05, step: 0.0025 },
+  { key: "revenue_growth", label: "Revenue Growth", hint: "Expected annual revenue growth for the projection period", min: -0.05, max: 0.25, step: 0.005 },
+  { key: "operating_margin", label: "Operating Margin", hint: "Expected operating profit margin for the projection period", min: 0.15, max: 0.45, step: 0.005 },
+];
+
+function fmtSlider(v) {
+  if (v == null) return "—";
+  return fmtPct(v * 100);
+}
+
+function pctOfRange(v, min, max) {
+  return ((v - min) / (max - min)) * 100;
+}
+
+function Slider({ config, value, onChange }) {
+  const v = value ?? config.min;
+  const pct = pctOfRange(v, config.min, config.max);
+
+  return (
+    <div className="mb-5">
+      <div className="flex items-center justify-between mb-2">
+        <span className="mono" style={{ fontSize: 11, color: "var(--ink-4)", letterSpacing: "0.04em", textTransform: "uppercase", display: "flex", alignItems: "center", gap: 4 }}>
+          {config.label}
+          <span title={config.hint} style={{ cursor: "help", color: "var(--ink-4)", fontSize: 10, opacity: 0.5 }}>ⓘ</span>
+        </span>
+        <motion.span
+          key={v}
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.15 }}
+          className="mono"
+          style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)" }}
+        >
+          {fmtSlider(v)}
+        </motion.span>
+      </div>
+      <div style={{ position: "relative", height: 20, display: "flex", alignItems: "center" }}>
+        <input
+          type="range"
+          min={config.min}
+          max={config.max}
+          step={config.step}
+          value={v}
+          aria-label={config.label}
+          onChange={(e) => onChange(Number(e.target.value))}
+          style={{
+            width: "100%",
+            height: 4,
+            borderRadius: 2,
+            appearance: "none",
+            WebkitAppearance: "none",
+            cursor: "pointer",
+            background: `linear-gradient(90deg, var(--ink-3) ${pct}%, var(--line) ${pct}%)`,
+            outline: "none",
+            position: "relative",
+            zIndex: 2,
+          }}
+          className="obsidian-slider"
+        />
+      </div>
+    </div>
+  );
+}
+
+function MethodCard({ icon, title, value, subtitle, upside, currency, delay }) {
+  const isUp = upside != null && upside > 0;
+  const isDown = upside != null && upside < 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1], delay: delay || 0 }}
+      className="glass-panel"
+      style={{ padding: 20 }}
+    >
+      <div className="flex items-center gap-2 mb-3">
+        {icon && <span style={{ color: "var(--ink-4)", width: 16, height: 16 }}>{icon}</span>}
+        <span className="eyebrow" style={{ fontSize: 10 }}>{title}</span>
+      </div>
+      <div className="mono" style={{ fontSize: 28, fontWeight: 600, color: "var(--ink)", lineHeight: 1.1, marginBottom: 2 }}>
+        {value != null ? `${currency || "₹"}${fmtNum(value, 0)}` : "—"}
+      </div>
+      {upside != null && (
+        <div className="flex items-center gap-1.5 mt-2">
+          {isUp ? (
+            <TrendingUp size={14} style={{ color: "var(--up)" }} />
+          ) : (
+            <TrendingDown size={14} style={{ color: "var(--down)" }} />
+          )}
+          <span className="mono" style={{ fontSize: 13, fontWeight: 600, color: isUp ? "var(--up)" : isDown ? "var(--down)" : "var(--ink-4)" }}>
+            {isUp ? "+" : ""}{fmtPct(upside * 100)}
+          </span>
+          <span style={{ fontSize: 11, color: "var(--ink-4)", marginLeft: 2 }}>vs price</span>
+        </div>
+      )}
+      {subtitle && (
+        <div style={{ fontSize: 12, color: "var(--ink-3)", marginTop: 6, lineHeight: 1.4 }}>{subtitle}</div>
+      )}
+    </motion.div>
+  );
+}
+
+function SensitivityBar({ label, positive, negative, maxAbs, delay }) {
+  if (positive == null && negative == null) return null;
+  const posWidth = maxAbs > 0 ? (Math.abs(positive || 0) / maxAbs) * 100 : 0;
+  const negWidth = maxAbs > 0 ? (Math.abs(negative || 0) / maxAbs) * 100 : 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: -8 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ duration: 0.4, delay: delay || 0 }}
+      className="flex items-center gap-3 mb-3"
+    >
+      <span style={{ width: 130, fontSize: 11, color: "var(--ink-4)", flexShrink: 0, textAlign: "right" }}>
+        {label}
+      </span>
+      <div style={{ flex: 1, height: 8, position: "relative", background: "var(--line)", borderRadius: 4, overflow: "hidden" }}>
+        {negative != null && (
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${negWidth}%` }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.1 + (delay || 0) }}
+            style={{ position: "absolute", right: "50%", top: 0, height: "100%", background: "var(--down)", borderRadius: 4, opacity: 0.7 }}
+          />
+        )}
+        {positive != null && (
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${posWidth}%` }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: 0.1 + (delay || 0) }}
+            style={{ position: "absolute", left: "50%", top: 0, height: "100%", background: "var(--up)", borderRadius: 4, opacity: 0.7 }}
+          />
+        )}
+        <div style={{ position: "absolute", left: "50%", top: 0, bottom: 0, width: 1, background: "var(--ink-4)", opacity: 0.3 }} />
+      </div>
+      <div className="flex items-center gap-2" style={{ width: 100, flexShrink: 0 }}>
+        {negative != null && (
+          <span className="mono" style={{ fontSize: 11, color: "var(--down)", width: 44, textAlign: "right" }}>
+            {fmtPct(Math.abs(negative * 100))}
+          </span>
+        )}
+        {positive != null && (
+          <span className="mono" style={{ fontSize: 11, color: "var(--up)" }}>
+            +{fmtPct(positive * 100)}
+          </span>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+export default function Valuation({ ticker }) {
+  const [wb, setWb] = useState(null);
+  const [assumptions, setAssumptions] = useState({
+    wacc: 0.11,
+    terminal_growth: 0.04,
+    revenue_growth: 0.10,
+    operating_margin: 0.25,
+  });
+  const [primaryMethod, setPrimaryMethod] = useState("dcf");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [narrative, setNarrative] = useState(null);
+  const [narrativeLoading, setNarrativeLoading] = useState(false);
+  const [narrativeError, setNarrativeError] = useState(null);
+  const [showSliders, setShowSliders] = useState(false);
+  const debounce = useRef(null);
+
+  function withMethod(next) {
+    const method = wb?.router?.primary_method || primaryMethod;
+    return { [method]: { ...next } };
+  }
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const d = await getValuation(ticker);
+      setWb(d);
+      const method = d.router?.primary_method || "dcf";
+      setPrimaryMethod(method);
+      const used = d.primary?.assumptions || {};
+      const merged = { ...assumptions };
+      if (used.wacc != null) merged.wacc = used.wacc;
+      if (used.terminal_growth_rate != null) merged.terminal_growth = used.terminal_growth_rate;
+      if (used.revenue_growth_rate != null) merged.revenue_growth = used.revenue_growth_rate;
+      if (used.operating_margin != null) merged.operating_margin = used.operating_margin;
+      setAssumptions(merged);
+    } catch (e) {
+      setError(e?.response?.data?.detail || e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [ticker]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const pushAssumptions = useCallback(
+    (next) => {
+      setAssumptions(next);
+      if (debounce.current) clearTimeout(debounce.current);
+      debounce.current = setTimeout(async () => {
+        try {
+          const d = await recomputeValuation(ticker, withMethod(next));
+          setWb(d);
+        } catch (e) {
+          setError(e?.response?.data?.detail || e.message);
+        }
+      }, 300);
+    },
+    [ticker]
+  );
+
+  const handleSlider = (key, value) => {
+    pushAssumptions({ ...assumptions, [key]: value });
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await saveAssumptions(ticker, withMethod(assumptions));
+    } catch (e) {
+      setError(e?.response?.data?.detail || e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleNarrative = async () => {
+    if (!wb) return;
+    setNarrativeLoading(true);
+    setNarrativeError(null);
+    const cur = wb.currency === "INR" ? "₹" : wb.currency || "₹";
+    const price = wb.current_price;
+    const primary = wb.primary;
+    const cross = wb.cross_check;
+    const router = wb.router || {};
+    const mos = wb.margin_of_safety || {};
+    const computedNumbers = {
+      archetype: router.archetype?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+      primary_method: router.primary_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+      cross_check_method: router.cross_check_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+      archetype_reason: router.archetype_reason,
+      current_price: `${cur} ${fmtNum(price, 0)}`,
+      primary_value_base: primary?.per_share?.base != null ? `${cur} ${fmtNum(primary.per_share.base, 0)}` : "N/A",
+      primary_value_bear: primary?.per_share?.bear != null ? `${cur} ${fmtNum(primary.per_share.bear, 0)}` : "N/A",
+      primary_value_bull: primary?.per_share?.bull != null ? `${cur} ${fmtNum(primary.per_share.bull, 0)}` : "N/A",
+      cross_check_value_base: cross?.per_share?.base != null ? `${cur} ${fmtNum(cross.per_share.base, 0)}` : "N/A",
+      wacc: fmtPct(assumptions.wacc * 100),
+      terminal_growth: fmtPct(assumptions.terminal_growth * 100),
+      revenue_growth: fmtPct(assumptions.revenue_growth * 100),
+      operating_margin: fmtPct(assumptions.operating_margin * 100),
+      margin_of_safety: mos.discount_pct != null ? fmtPct(mos.discount_pct) : "N/A",
+      margin_of_safety_threshold: mos.threshold_pct != null ? `${mos.threshold_pct}%` : "40%",
+      cross_check_gap: wb.cross_check_comparison?.gap_pct != null ? fmtPct(wb.cross_check_comparison.gap_pct) : "N/A",
+    };
+    try {
+      const result = await getValuationNarrative(ticker, computedNumbers);
+      setNarrative(result.narrative);
+    } catch (e) {
+      setNarrativeError(e?.response?.data?.detail || e.message || "Failed to generate narrative");
+    } finally {
+      setNarrativeLoading(false);
+    }
+  };
+
+  const handleReset = async () => {
+    try {
+      await resetAssumptions(ticker);
+      await load();
+    } catch (e) {
+      setError(e?.response?.data?.detail || e.message);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="serif" style={{ color: "var(--ink-4)", padding: "48px 0", textAlign: "center" }}>
+        Building the valuation workbench…
+      </div>
+    );
+  }
+
+  if (error) {
+    return <div className="error-state">{error}</div>;
+  }
+
+  if (!wb) return null;
+
+  const cur = wb.currency || "\u20B9";
+  const price = wb.current_price || null;
+  const primary = wb.primary;
+  const cross = wb.cross_check;
+  const router = wb.router || {};
+  const comp = wb.cross_check_comparison || {};
+  const mos = wb.margin_of_safety || {};
+  const sensitivityRows = wb.sensitivity?.rows || [];
+  const swingPcts = sensitivityRows.map((r) => [
+    r.high_output != null && price ? r.high_output / price - 1 : 0,
+    r.low_output != null && price ? r.low_output / price - 1 : 0,
+  ]).flat().map(Math.abs);
+  const maxSwing = swingPcts.length > 0 ? Math.max(...swingPcts, 0.01) : 1;
+
+  function upside(base) {
+    return base && price ? base / price - 1 : null;
+  }
+  function fmtUpside(v) {
+    if (v == null) return null;
+    return v >= 0 ? `+${(v * 100).toFixed(1)}%` : `${(v * 100).toFixed(1)}%`;
+  }
+
+  return (
+    <div className="flex gap-6" style={{ alignItems: "flex-start" }}>
+      {/* ─── Left Sidebar: Assumption Sliders ─── */}
+      <motion.div
+        initial={{ opacity: 0, x: -12 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="glass-panel"
+        style={{ width: 260, flexShrink: 0, padding: 20 }}
+      >
+        <div className="flex items-center gap-2 mb-5" style={{ cursor: "pointer" }} onClick={() => setShowSliders(s => !s)}>
+          <Scale size={14} style={{ color: "var(--ink-4)" }} />
+          <span className="eyebrow" style={{ flex: 1 }}>Assumptions</span>
+          {showSliders ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </div>
+
+        {showSliders && (
+          <>
+            <div className="hairline-b pb-4 mb-4">
+              {SLIDERS.map((cfg) => (
+                <Slider
+                  key={cfg.key}
+                  config={cfg}
+                  value={assumptions[cfg.key]}
+                  onChange={(v) => handleSlider(cfg.key, v)}
+                />
+              ))}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={handleSave}
+                disabled={saving}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                  width: "100%", padding: "10px 0",
+                  background: saving ? "var(--panel-2)" : "var(--accent)",
+                  color: saving ? "var(--ink-4)" : "var(--bg)",
+                  border: "none", borderRadius: 6,
+                  fontWeight: 600, fontSize: 13,
+                  cursor: saving ? "default" : "pointer",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <Save size={14} />
+                {saving ? "Saving…" : "Save Assumptions"}
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.97 }}
+                onClick={handleReset}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+                  width: "100%", padding: "9px 0",
+                  background: "transparent",
+                  color: "var(--ink-3)",
+                  border: "1px solid var(--line-strong)",
+                  borderRadius: 6,
+                  fontWeight: 500, fontSize: 12,
+                  cursor: "pointer",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <RotateCcw size={13} />
+                Reset to Defaults
+              </motion.button>
+            </div>
+          </>
+        )}
+        {!showSliders && (
+          <div style={{ fontSize: 11, color: "var(--ink-4)", lineHeight: 1.5, padding: "4px 0" }}>
+            Click to adjust WACC, growth rates, and margins
+          </div>
+        )}
+      </motion.div>
+
+      {/* ─── Main Panel: Method Cards + Sensitivity ─── */}
+      <div className="flex-1 min-w-0" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <span style={{ fontSize: 11, color: "var(--ink-4)", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+                  {wb.ticker || ticker}
+                </span>
+                <ChevronRight size={12} style={{ color: "var(--ink-4)" }} />
+                <span className="serif" style={{ fontSize: 15, color: "var(--ink-3)" }}>
+                  {wb.company_name || ""}
+                </span>
+              </div>
+              <div className="mono" style={{ fontSize: 13, color: "var(--ink-4)" }}>
+                Current Price: <span style={{ color: "var(--ink)", fontWeight: 600 }}>{cur} {fmtNum(price, 0)}</span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Archetype banner */}
+        {router.archetype && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+            style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px",
+              background: "var(--bg-elev)", border: "1px solid var(--line)", borderRadius: "var(--radius)" }}
+          >
+            <span style={{ padding: "2px 10px", borderRadius: 999, background: "rgba(0,217,255,0.12)",
+              border: "1px solid var(--cyan)", color: "var(--cyan)", fontSize: 11, fontWeight: 600,
+              letterSpacing: "0.05em", textTransform: "uppercase", flexShrink: 0 }}>
+              {router.archetype.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())}
+            </span>
+            <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{router.archetype_reason}</span>
+            {router.primary_method && (
+              <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-4)", flexShrink: 0 }}>
+                method: <span className="mono" style={{ color: "var(--ink-3)" }}>
+                  {router.primary_method.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())}
+                </span>
+              </span>
+            )}
+          </motion.div>
+        )}
+
+        {/* Primary + Cross-Check Method Cards */}
+        <div className="grid grid-cols-2 gap-4">
+          {primary && (
+            <MethodCard
+              title={primary.label || router.primary_method || "Primary"}
+              value={primary.per_share?.base}
+              upside={upside(primary.per_share?.base)}
+              currency={cur}
+              delay={0.04}
+              subtitle={
+                primary.per_share
+                  ? `Bear ${cur}${fmtNum(primary.per_share.bear, 0)} – Bull ${cur}${fmtNum(primary.per_share.bull, 0)}`
+                  : null
+              }
+            />
+          )}
+          {cross && (
+            <MethodCard
+              title={cross.label || router.cross_check_method || "Cross-Check"}
+              value={cross.per_share?.base}
+              upside={upside(cross.per_share?.base)}
+              currency={cur}
+              delay={0.08}
+              subtitle={
+                cross.per_share
+                  ? `Bear ${cur}${fmtNum(cross.per_share.bear, 0)} – Bull ${cur}${fmtNum(cross.per_share.bull, 0)}`
+                  : null
+              }
+            />
+          )}
+        </div>
+
+        {/* Cross-Check Comparison */}
+        {comp.status && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.12 }}
+            className="glass-panel"
+            style={{ padding: 16 }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="eyebrow" style={{ fontSize: 10 }}>
+                Cross-Check {comp.status === "agree" ? "✓ Agree" : comp.status === "diverge" ? "⚠ Diverge" : comp.status}
+              </span>
+              {comp.gap_pct != null && (
+                <span className="mono" style={{ fontSize: 12, color: comp.status === "agree" ? "var(--up)" : "var(--down)" }}>
+                  Gap: {fmtPct(comp.gap_pct)}
+                </span>
+              )}
+            </div>
+            {comp.note && (
+              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{comp.note}</div>
+            )}
+          </motion.div>
+        )}
+
+        {/* Margin of Safety */}
+        {mos.discount_pct != null && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.16 }}
+            className="glass-panel"
+            style={{ padding: 16 }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="eyebrow" style={{ fontSize: 10 }}>Margin of Safety</span>
+              <div className="flex items-center gap-4">
+                <span className="mono" style={{
+                  fontSize: 16, fontWeight: 700,
+                  color: mos.flagged ? "var(--up)" : "var(--down)",
+                }}>
+                  {fmtPct(mos.discount_pct)}
+                </span>
+                {mos.threshold_pct != null && (
+                  <span style={{ fontSize: 11, color: "var(--ink-4)" }}>
+                    threshold {mos.threshold_pct}%
+                  </span>
+                )}
+              </div>
+            </div>
+            {mos.note && (
+              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{mos.note}</div>
+            )}
+          </motion.div>
+        )}
+
+        {/* Sensitivity Analysis */}
+        {sensitivityRows.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: 0.2 }}
+            className="glass-panel"
+            style={{ padding: 20 }}
+          >
+            <div className="flex items-center gap-2 mb-5">
+              <Info size={14} style={{ color: "var(--ink-4)" }} />
+              <span className="eyebrow">Sensitivity Analysis</span>
+              <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 4 }}>
+                — impact on valuation per assumption shift
+              </span>
+            </div>
+            <div>
+              {sensitivityRows.map((r, i) => (
+                <SensitivityBar
+                  key={r.param || i}
+                  label={r.param}
+                  positive={r.high_output && price ? r.high_output / price - 1 : null}
+                  negative={r.low_output && price ? r.low_output / price - 1 : null}
+                  maxAbs={maxSwing}
+                  delay={0.04 * i}
+                />
+              ))}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Valuation Narrative */}
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, delay: 0.25 }}
+          className="glass-panel"
+          style={{ padding: 20 }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: narrative ? 16 : 0 }}>
+            <div>
+              <span className="eyebrow">Valuation Narrative</span>
+              <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 8 }}>— why this method, why these inputs</span>
+            </div>
+            <motion.button
+              onClick={handleNarrative}
+              disabled={narrativeLoading}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.97 }}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 14px",
+                borderRadius: 999, border: "1px solid var(--line-strong)", background: "var(--card-bg)",
+                color: "var(--ink)", fontSize: 11, fontWeight: 600,
+                cursor: narrativeLoading ? "not-allowed" : "pointer", opacity: narrativeLoading ? 0.6 : 1 }}
+            >
+              {narrativeLoading ? "Writing…" : narrative ? "Regenerate" : "Generate"} <Sparkles size={13} style={{ color: "var(--cyan)" }} />
+            </motion.button>
+          </div>
+
+          {narrativeLoading && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+              {[88, 72, 80, 60].map((w, i) => (
+                <div key={i} style={{ height: 11, width: `${w}%`, background: "var(--panel-2)", borderRadius: 4,
+                  animation: "shimmer 1s ease infinite alternate" }} />
+              ))}
+            </div>
+          )}
+
+          {narrativeError && (
+            <div style={{ marginTop: 12, padding: 12, borderRadius: "var(--radius)",
+              background: "rgba(255,80,80,0.08)", border: "1px solid var(--down)",
+              fontSize: 12, color: "var(--down)", lineHeight: 1.5 }}>
+              {narrativeError}
+            </div>
+          )}
+
+          {narrative && !narrativeLoading && (
+            <div style={{ fontSize: 13, lineHeight: 1.7, color: "var(--ink-2)" }}>
+              {renderMarkdownBlocks(narrative, 13)}
+            </div>
+          )}
+
+          {!narrative && !narrativeLoading && !narrativeError && (
+            <p style={{ marginTop: 12, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.6 }}>
+              Explains why the {router.primary_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()) || "chosen"} method fits this archetype,
+              why these specific assumptions are reasonable, and what would change the conclusion.
+              Every number cited is cross-checked against computed values.
+            </p>
+          )}
+        </motion.div>
+
+      </div>
+    </div>
+  );
+}

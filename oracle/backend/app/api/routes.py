@@ -1,0 +1,818 @@
+import logging
+from dataclasses import asdict
+from datetime import date, datetime, timezone
+
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+from fastapi import APIRouter, HTTPException
+
+from app.api.schemas import AnalyzeRequest, ManualEntryRequest, NarrativeRequest, ValuationRequest, WeightsInput
+from app.data.dataset import ingest_from_yfinance
+from app.data.fetch import fetch_stock_data, fx_rate_to_price_currency, latest_price
+from app.data.manual_entry import (
+    ManualEntryInput,
+    apply_manual_overrides,
+    build_manual_datum,
+    known_field,
+    valuation_overrides,
+)
+from app.data.manual_entry_store import delete_manual_datum, load_manual_data, save_manual_datum
+from app.data.screener import merge_screener_data, scrape_screener, get_shareholding_pattern
+from app.api.quote import get_quote
+from app.data.ticker_search import search_tickers
+from app.db.models import (
+    DossierSnapshot,
+    StockSnapshot,
+    ValuationAssumptionSet,
+    ValuationSettings,
+)
+from app.db.session import get_session
+from app.valuation.orchestrate import build_workbench
+from app.valuation.smart_defaults import get_smart_defaults
+from app.valuation.workbench import CODE_VERSION, reproducibility_snapshot
+from app.narrative.generate import generate_narrative, generate_valuation_narrative, generate_macro_narrative, generate_business_summary, LLM_MODEL as _LLM_MODEL
+from app.narrative.guard import verify_narrative_numbers
+from app.macro.context import build_macro_context
+from app.peers.engine import build_peer_comparison
+from app.earnings.tracker import build_earnings_tracker
+
+from app.technicals.indicators import compute_indicators, latest_signals
+from app.technicals.liquidity import assess_liquidity
+from app.technicals.volatility_cone import build_volatility_cone
+from app.valuation.blend import BlendWeights, blend_valuation
+from app.valuation.build import build_dcf_assumptions, build_multiples_snapshot
+from app.valuation.dcf import run_dcf_scenarios
+from app.valuation.scenario_view import build_scenario_view
+from app.valuation.router import Archetype, classify, ROUTER_MAP
+from app.technicals.calibration import calibration_summary, log_cone_observations, resolve_due_observations
+
+router = APIRouter()
+
+from app.api.cache import cache, TTL_ANALYZE, TTL_PEERS, TTL_EARNINGS, TTL_MACRO, TTL_BIZ, TTL_HOLDING, TTL_QUOTE, TTL_BULK, TTL_OPTIONS
+from app.data.bulk_deals import get_bulk_deals
+from app.data.options import get_options_chain
+from app.db.models import PriceAlert
+
+
+def _raise_for_yf(exc: Exception) -> None:
+    """Re-raise yfinance errors with the right HTTP status code.
+
+    429 for rate-limit/auth — the frontend auto-retries these.
+    404 for missing tickers.
+    500 for everything else.
+    """
+    msg = str(exc)
+    low = msg.lower()
+    if "rate limit" in low or "too many requests" in low or "yfratelimiterror" in low or "401" in msg or "invalid crumb" in low:
+        raise HTTPException(status_code=429, detail="Yahoo Finance is temporarily rate-limited. Please wait a moment and retry.") from exc
+    if "no data found" in low or "no timezone found" in low or "possibly delisted" in low:
+        raise HTTPException(status_code=404, detail="No data found for this ticker. It may be delisted or the symbol is incorrect.") from exc
+    # Don't surface yfinance internals; log them server-side instead
+    logger.error("yfinance error for analysis: %s", msg)
+    raise HTTPException(status_code=500, detail="Data fetch failed. Please try again or check the ticker symbol.") from exc
+
+
+def _fxv(value, fx: float):
+    """Convert a financial-statement value from its native currency to price currency."""
+    if value is None:
+        return None
+    return value * fx
+
+
+@router.get("/search")
+def search(q: str = ""):
+    """Ticker autocomplete — type a company name, get real symbols back."""
+    return {"results": search_tickers(q)}
+
+
+def _cagr(financials: pd.DataFrame, row_label: str) -> float | None:
+    """Compute compound annual growth rate from a yfinance financials row."""
+    try:
+        series = financials.loc[row_label].dropna()
+        if len(series) < 2:
+            return None
+        vals = series.sort_index(ascending=True)
+        first, last = vals.iloc[0], vals.iloc[-1]
+        if first is None or last is None or first <= 0 or last <= 0:
+            return None
+        years = (vals.index[-1] - vals.index[0]).days / 365.25
+        if years < 1:
+            return None
+        return (last / first) ** (1 / years) - 1
+    except (KeyError, TypeError, IndexError):
+        return None
+
+
+def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
+    try:
+        stock = fetch_stock_data(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        _raise_for_yf(exc)
+
+    # Some tickers (e.g. INFY.NS) report price in INR but P&L/balance-sheet
+    # in USD. Fetch the conversion rate once and apply it to absolute figures.
+    _fx = fx_rate_to_price_currency(stock)
+
+    price = latest_price(stock)
+
+    indicator_df = compute_indicators(stock.price_history)
+    signals = latest_signals(indicator_df)
+
+    dcf_assumptions = build_dcf_assumptions(
+        stock,
+        initial_growth_rate=weights.initial_growth_rate,
+        terminal_growth_rate=weights.terminal_growth_rate,
+        wacc=weights.wacc,
+        projection_years=weights.projection_years,
+    )
+    dcf_scenarios = run_dcf_scenarios(dcf_assumptions)
+    multiples = build_multiples_snapshot(stock)
+
+    # A financial institution's "free cash flow" doesn't mean what it means
+    # for an industrial business — growing the loan book consumes cash, so
+    # raw-FCF DCF produces a fabricated (often negative) value for a bank or
+    # NBFC. The Phase 2 workbench already gates DCF off for these; this older
+    # blended-snapshot pipeline must refuse the same way rather than present
+    # a confident-looking wrong number (caught testing Tata Capital, an NBFC).
+    archetype, archetype_reason = classify(stock.info.get("sector"), stock.info.get("industry"), is_loss_maker=False)
+    is_financial_institution = archetype == Archetype.BANK
+    dcf_excluded_reason = (
+        "DCF excluded from the blend — financial institutions' cash flow doesn't reflect "
+        "intrinsic value the way it does for an industrial business; use the Workbench tab "
+        "for a P/B × RoE valuation instead."
+        if is_financial_institution else None
+    )
+    blend_weights = (
+        BlendWeights(dcf_weight=0.0, multiples_weight=1.0)
+        if is_financial_institution
+        else BlendWeights(dcf_weight=weights.dcf_weight, multiples_weight=weights.multiples_weight)
+    )
+    blended = blend_valuation(dcf_scenarios, multiples, blend_weights, price)
+
+    cone = build_volatility_cone(stock.price_history)
+    liquidity = assess_liquidity(stock.price_history)
+    # Same reason DCF is excluded from the blend for a bank/NBFC (its FCF
+    # doesn't mean intrinsic value the way it does for an industrial
+    # business) applies here — a falsifier list narrating WACC/growth
+    # assumptions on top of a DCF that doesn't apply would just dress up
+    # the same fabricated-valuation problem in new UI.
+    scenario_view = None if is_financial_institution else build_scenario_view(dcf_scenarios)
+
+    session = get_session()
+    try:
+        resolve_due_observations(session, stock.ticker, stock.price_history)
+        log_cone_observations(session, stock.ticker, cone, stock.price_history, date.today())
+        calibration = calibration_summary(session, stock.ticker)
+    finally:
+        session.close()
+
+    recent = indicator_df.tail(252).reset_index()
+    recent["Date"] = recent["Date"].astype(str)
+    price_chart = recent[
+        ["Date", "Close", "sma_20", "sma_50", "sma_200", "bb_lower", "bb_mid", "bb_upper"]
+    ].to_dict(orient="records")
+
+    primary_method = ROUTER_MAP[archetype]["primary"]
+    return {
+        "ticker": stock.ticker,
+        "company_name": stock.info.get("longName", stock.ticker),
+        "currency": stock.info.get("currency"),
+        "current_price": price,
+        "archetype": archetype.value,
+        "archetype_reason": archetype_reason,
+        "primary_method": primary_method,
+        "is_financial_institution": is_financial_institution,
+        "dcf_excluded_reason": dcf_excluded_reason,
+        "signals": [asdict(s) for s in signals],
+        "price_chart": price_chart,
+        "dcf": {
+            "bear": asdict(dcf_scenarios.bear),
+            "base": asdict(dcf_scenarios.base),
+            "bull": asdict(dcf_scenarios.bull),
+        },
+        "multiples": asdict(multiples),
+        "blended": asdict(blended),
+        "volatility_cone": asdict(cone),
+        "liquidity": asdict(liquidity),
+        "scenario_view": asdict(scenario_view) if scenario_view else None,
+        "calibration": asdict(calibration),
+        "fundamentals": {
+            "trailing_pe": stock.info.get("trailingPE"),
+            "trailing_eps": stock.info.get("trailingEps"),   # per-share → price ccy already
+            "book_value": stock.info.get("bookValue"),        # per-share → price ccy already
+            "market_cap": stock.info.get("marketCap"),        # price ccy already
+            "shares_outstanding": stock.info.get("sharesOutstanding"),
+            "total_debt": _fxv(stock.info.get("totalDebt"), _fx),
+            "total_cash": _fxv(stock.info.get("totalCash"), _fx),
+            "ebitda": _fxv(stock.info.get("ebitda"), _fx),
+            "return_on_equity": stock.info.get("returnOnEquity"),
+            "debt_to_equity": stock.info.get("debtToEquity"),
+            "earnings_growth": stock.info.get("earningsGrowth"),
+            "revenue_cagr_3y": _cagr(stock.financials, "Total Revenue"),
+            "earnings_cagr_3y": _cagr(stock.financials, "Net Income"),
+            "sector": stock.info.get("sector"),
+            "industry": stock.info.get("industry"),
+            "long_business_summary": stock.info.get("longBusinessSummary"),
+            "website": stock.info.get("website"),
+            "full_time_employees": stock.info.get("fullTimeEmployees"),
+            "country": stock.info.get("country"),
+            "city": stock.info.get("city"),
+        },
+    }
+
+
+@router.get("/analyze")
+def analyze_get(ticker: str = "INFY.NS"):
+    key = f"analyze:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = _run_analysis(ticker, WeightsInput())
+    cache.set(key, result, TTL_ANALYZE)
+    return result
+
+
+@router.post("/analyze")
+def analyze_post(request: AnalyzeRequest):
+    # Cache keyed by ticker only (default weights); custom weights bypass cache
+    is_default = request.weights == WeightsInput()
+    key = f"analyze:{request.ticker}"
+    if is_default:
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+    result = _run_analysis(request.ticker, request.weights)
+    if is_default:
+        cache.set(key, result, TTL_ANALYZE)
+    return result
+
+
+@router.get("/settings/{ticker}")
+def get_settings(ticker: str):
+    session = get_session()
+    try:
+        row = session.get(ValuationSettings, ticker)
+        if row is not None:
+            return {
+                "dcf_weight": row.dcf_weight,
+                "multiples_weight": row.multiples_weight,
+                "initial_growth_rate": row.initial_growth_rate,
+                "terminal_growth_rate": row.terminal_growth_rate,
+                "wacc": row.wacc,
+                "projection_years": row.projection_years,
+            }
+        # No saved settings — return smart defaults based on sector/industry
+        quote = get_quote(ticker)
+        sector = quote.get("sector") if not quote.get("fetch_failed") else None
+        industry = quote.get("industry") if not quote.get("fetch_failed") else None
+        smart = get_smart_defaults(sector, industry)
+        base = WeightsInput().model_dump()
+        return {**base, **smart}
+    finally:
+        session.close()
+
+
+@router.delete("/settings/{ticker}")
+def reset_settings(ticker: str):
+    """Delete saved settings so the ticker falls back to defaults."""
+    session = get_session()
+    try:
+        row = session.get(ValuationSettings, ticker)
+        if row is not None:
+            session.delete(row)
+            session.commit()
+        return {"status": "reset"}
+    finally:
+        session.close()
+
+
+@router.post("/settings/{ticker}")
+def save_settings(ticker: str, weights: WeightsInput):
+    session = get_session()
+    try:
+        row = session.get(ValuationSettings, ticker)
+        if row is None:
+            row = ValuationSettings(ticker=ticker, updated_at=datetime.now(timezone.utc))
+            session.add(row)
+        row.dcf_weight = weights.dcf_weight
+        row.multiples_weight = weights.multiples_weight
+        row.initial_growth_rate = weights.initial_growth_rate
+        row.terminal_growth_rate = weights.terminal_growth_rate
+        row.wacc = weights.wacc
+        row.projection_years = weights.projection_years
+        row.updated_at = datetime.now(timezone.utc)
+        session.commit()
+        return {"status": "saved"}
+    finally:
+        session.close()
+
+
+@router.post("/snapshot")
+def save_snapshot(request: AnalyzeRequest):
+    result = _run_analysis(request.ticker, request.weights)
+    session = get_session()
+    try:
+        snapshot = StockSnapshot(
+            ticker=result["ticker"],
+            fetched_at=datetime.now(timezone.utc),
+            price=result["current_price"],
+            financial_fields=result["fundamentals"],
+            indicators={"signals": result["signals"]},
+            valuation={"dcf": result["dcf"], "multiples": result["multiples"], "blended": result["blended"]},
+        )
+        session.add(snapshot)
+        session.commit()
+        return {"status": "saved", "snapshot_id": snapshot.id}
+    finally:
+        session.close()
+
+
+def _ingest_ticker(ticker: str):
+    """Fetch + ingest a ticker into a canonical CompanyDataset (live yfinance),
+    then fill any missing fields from manually-entered data (Phase 3 §2.1),
+    then attach best-effort screener.in shareholding/ROCE (§3). screener.in is
+    best-effort by design: scrape_screener() never raises, so a screener
+    outage or layout change degrades to "unavailable" and never breaks the
+    valuation (§4.9)."""
+    try:
+        stock = fetch_stock_data(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    fx = fx_rate_to_price_currency(stock)
+    ds = ingest_from_yfinance(stock, fx)
+    manual = load_manual_data(ticker)
+    if manual:
+        ds = apply_manual_overrides(ds, manual)
+    try:
+        screener_result = scrape_screener(ticker)
+        ds = merge_screener_data(ds, screener_result)
+    except Exception:  # noqa: BLE001 — screener is best-effort; never let it break the core valuation
+        pass
+    return ds, manual
+
+
+def _run_valuation(ticker: str, assumptions: dict) -> dict:
+    ds, manual = _ingest_ticker(ticker)
+    merged_assumptions = dict(assumptions)
+    if manual:
+        for method, overrides in valuation_overrides(manual).items():
+            merged_assumptions[method] = {**overrides, **merged_assumptions.get(method, {})}
+    workbench = build_workbench(ds, merged_assumptions)
+    workbench["manual_entries"] = {field: d.to_dict() for field, d in manual.items()}
+    return workbench
+
+
+@router.get("/valuation/{ticker}")
+def valuation_get(ticker: str):
+    """Default workbench for a ticker, merging any saved assumption set."""
+    session = get_session()
+    try:
+        saved = session.get(ValuationAssumptionSet, ticker)
+        assumptions = saved.assumptions if saved else {}
+    finally:
+        session.close()
+    return _run_valuation(ticker, assumptions)
+
+
+@router.post("/valuation")
+def valuation_post(request: ValuationRequest):
+    """Live recompute with the user's current assumption set (sliders/segments)."""
+    return _run_valuation(request.ticker, request.assumptions)
+
+
+@router.get("/manual-entry/{ticker}")
+def list_manual_entries(ticker: str):
+    """All manually-entered figures for a ticker, with provenance."""
+    return {field: d.to_dict() for field, d in load_manual_data(ticker).items()}
+
+
+@router.post("/manual-entry/{ticker}")
+def save_manual_entry(ticker: str, request: ManualEntryRequest):
+    """Save one user-entered figure (§2.1). Rejects unknown fields outright —
+    manual entry only fills fields the engine actually understands."""
+    if not known_field(request.field):
+        raise HTTPException(status_code=400, detail=f"unknown manual-entry field: {request.field!r}")
+    try:
+        as_of = date.fromisoformat(request.as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="as_of must be an ISO date (YYYY-MM-DD)") from exc
+    entry = ManualEntryInput(request.field, request.value, as_of, request.estimate, request.rationale)
+    datum = build_manual_datum(entry)  # validates unit/field before writing
+    save_manual_datum(ticker, request.field, request.value, request.as_of, datum.provenance.source.value, request.rationale)
+    return {"status": "saved", "field": request.field}
+
+
+@router.delete("/manual-entry/{ticker}/{field}")
+def delete_manual_entry(ticker: str, field: str):
+    delete_manual_datum(ticker, field)
+    return {"status": "deleted", "field": field}
+
+
+@router.get("/valuation/{ticker}/assumptions")
+def get_assumptions(ticker: str):
+    session = get_session()
+    try:
+        row = session.get(ValuationAssumptionSet, ticker)
+        if row is None:
+            return {"ticker": ticker, "archetype": None, "assumptions": {}}
+        return {"ticker": ticker, "archetype": row.archetype, "assumptions": row.assumptions}
+    finally:
+        session.close()
+
+
+@router.post("/valuation/{ticker}/assumptions")
+def save_assumptions(ticker: str, request: ValuationRequest):
+    session = get_session()
+    try:
+        row = session.get(ValuationAssumptionSet, ticker)
+        if row is None:
+            row = ValuationAssumptionSet(ticker=ticker, updated_at=datetime.now(timezone.utc))
+            session.add(row)
+        row.archetype = request.assumptions.get("archetype")
+        row.assumptions = request.assumptions
+        row.updated_at = datetime.now(timezone.utc)
+        session.commit()
+        return {"status": "saved"}
+    finally:
+        session.close()
+
+
+@router.delete("/valuation/{ticker}/assumptions")
+def reset_assumptions(ticker: str):
+    """Reset to defaults by deleting the saved assumption set (§3.4)."""
+    session = get_session()
+    try:
+        row = session.get(ValuationAssumptionSet, ticker)
+        if row is not None:
+            session.delete(row)
+            session.commit()
+        return {"status": "reset"}
+    finally:
+        session.close()
+
+
+@router.post("/valuation/{ticker}/snapshot")
+def save_dossier(ticker: str, request: ValuationRequest):
+    """Save a reproducible dossier: data + as_of + assumptions + code version."""
+    ds, _manual = _ingest_ticker(ticker)
+    workbench = build_workbench(ds, request.assumptions)
+    created_at = datetime.now(timezone.utc)
+    payload = reproducibility_snapshot(
+        ticker, ds.to_dict(), workbench["router"], request.assumptions, created_at.isoformat()
+    )
+    session = get_session()
+    try:
+        snap = DossierSnapshot(ticker=ticker, created_at=created_at, code_version=CODE_VERSION, payload=payload)
+        session.add(snap)
+        session.commit()
+        return {"status": "saved", "snapshot_id": snap.id, "code_version": CODE_VERSION}
+    finally:
+        session.close()
+
+
+@router.post("/valuation-narrative")
+def valuation_narrative(request: NarrativeRequest):
+    try:
+        text = generate_valuation_narrative(request.ticker, request.ticker, request.computed_numbers)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    guard = verify_narrative_numbers(text, request.computed_numbers)
+    return {"narrative": text, "model": _LLM_MODEL, "guard": {"ok": guard.ok, "unverified": guard.unverified}}
+
+
+@router.post("/narrative")
+def narrative(request: NarrativeRequest):
+    stock = fetch_stock_data(request.ticker)
+    company_name = stock.info.get("longName", request.ticker)
+    try:
+        text = generate_narrative(request.ticker, company_name, request.computed_numbers)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    guard = verify_narrative_numbers(text, request.computed_numbers)
+    return {"narrative": text, "model": _LLM_MODEL, "guard": {"ok": guard.ok, "unverified": guard.unverified}}
+
+
+@router.get("/corporate-actions/{ticker}")
+def corporate_actions(ticker: str):
+    """Return dividend history, bonus shares, and stock splits for a ticker."""
+    import yfinance as yf
+    try:
+        t = yf.Ticker(ticker)
+        actions = t.actions
+        info = t.info
+        currency = info.get("currency", "INR")
+
+        dividends = []
+        splits = []
+
+        for dt, row in actions.iterrows():
+            date_str = dt.strftime("%Y-%m-%d")
+            if row.get("Dividends", 0) > 0:
+                dividends.append({"date": date_str, "amount": round(float(row["Dividends"]), 4), "currency": currency})
+            if row.get("Stock Splits", 0) > 0:
+                ratio = float(row["Stock Splits"])
+                if ratio == 2.0:
+                    label = "Bonus 1:1 — 1 free share per 1 held"
+                elif ratio == 1.5:
+                    label = "Bonus 1:2 — 1 free share per 2 held"
+                elif ratio == 1.25:
+                    label = "Bonus 1:4 — 1 free share per 4 held"
+                elif ratio > 1.0:
+                    label = f"Stock Split / Bonus ({ratio}x)"
+                else:
+                    label = f"Reverse Split ({ratio}x)"
+                splits.append({"date": date_str, "ratio": ratio, "label": label})
+
+        return {
+            "ticker": ticker,
+            "currency": currency,
+            "dividends": list(reversed(dividends[-20:])),
+            "splits": list(reversed(splits)),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/macro-context/{ticker}")
+def macro_context(ticker: str):
+    """Return sector-specific macro indicators, sector index pulse, and scenario narratives."""
+    key = f"macro:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        stock = fetch_stock_data(ticker)
+        sector = stock.info.get("sector")
+        industry = stock.info.get("industry")
+        result = build_macro_context(ticker, sector, industry)
+        cache.set(key, result, TTL_MACRO)
+        return result
+    except Exception as exc:
+        _raise_for_yf(exc)
+
+
+@router.get("/peers/universe/status")
+def universe_status():
+    """Return peer universe cache stats — useful to monitor background build."""
+    from app.peers.universe import get_universe_status
+    return get_universe_status()
+
+
+@router.get("/peers/{ticker}")
+def peer_comparison(ticker: str):
+    """Return a full peer comparison for the given ticker."""
+    key = f"peers:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        stock = fetch_stock_data(ticker)
+        info = stock.info
+        if not info:
+            raise HTTPException(status_code=404, detail=f"No data for {ticker}")
+        result = build_peer_comparison(ticker, info)
+        cache.set(key, result, TTL_PEERS)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_yf(exc)
+
+
+@router.get("/earnings/{ticker}")
+def earnings_tracker(ticker: str):
+    """Return earnings calendar + historical surprise tracker for the given ticker."""
+    key = f"earnings:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        result = build_earnings_tracker(ticker)
+        cache.set(key, result, TTL_EARNINGS)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_yf(exc)
+
+
+@router.get("/quote/{ticker}")
+def quote(ticker: str):
+    """Lightweight quote — price, day change, P/E, 52w range. Used by Watchlist/Portfolio."""
+    key = f"quote:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = get_quote(ticker)
+    if not result.get("fetch_failed"):
+        cache.set(key, result, TTL_QUOTE)
+    return result
+
+
+@router.post("/quotes")
+def quotes_batch(body: dict):
+    """Batch quote fetch for multiple tickers. Body: {"tickers": ["INFY.NS", ...]}"""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    tickers = body.get("tickers", [])[:20]  # cap at 20 to prevent abuse
+
+    def _fetch(t):
+        key = f"quote:{t}"
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        result = get_quote(t)
+        if not result.get("fetch_failed"):
+            cache.set(key, result, TTL_QUOTE)
+        return result
+
+    results = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {pool.submit(_fetch, t): t for t in tickers}
+        for future in as_completed(futures):
+            t = futures[future]
+            results[t] = future.result()
+    return results
+
+
+@router.get("/shareholding/{ticker}")
+def shareholding(ticker: str):
+    """Return shareholding pattern + 12-quarter history from Screener.in."""
+    key = f"holding:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = get_shareholding_pattern(ticker)
+    if not result.get("fetch_failed"):
+        cache.set(key, result, TTL_HOLDING)
+    return result
+
+
+@router.get("/business-summary/{ticker}")
+def business_summary(ticker: str):
+    """Return LLM-extracted structured business summary: tagline + revenue drivers + customer segments."""
+    key = f"biz:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        stock = fetch_stock_data(ticker)
+        description = stock.info.get("longBusinessSummary", "")
+        if not description:
+            raise HTTPException(status_code=404, detail="No business description available for this ticker.")
+        sector = stock.info.get("sector", "")
+        industry = stock.info.get("industry", "")
+        result = generate_business_summary(description, sector, industry)
+        cache.set(key, result, TTL_BIZ)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _raise_for_yf(exc)
+
+
+@router.get("/bulk-deals/{ticker}")
+def bulk_deals_for_ticker(ticker: str):
+    """Return today's NSE bulk deals for a specific stock.
+
+    Uses nsearchives.nseindia.com (static CDN) — no Akamai session needed.
+    Cached for 30 min since the file only updates after market close.
+    """
+    key = f"bulk:{ticker}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = get_bulk_deals(ticker)
+    cache.set(key, result, TTL_BULK)
+    return result
+
+
+@router.get("/bulk-deals")
+def bulk_deals_all():
+    """Return all of today's NSE bulk deals (market-wide)."""
+    key = "bulk:all"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = get_bulk_deals(symbol=None)
+    cache.set(key, result, TTL_BULK)
+    return result
+
+
+@router.get("/options/{ticker}")
+def options_chain(ticker: str, expiry: str | None = None):
+    """Return live NSE options chain for an F&O eligible stock.
+
+    ticker: e.g. INFY.NS or INFY
+    expiry: optional "DD-Mon-YYYY" string; defaults to nearest expiry
+    Cached for 3 min — options data is live and changes frequently.
+    """
+    key = f"options:{ticker}:{expiry or 'nearest'}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    result = get_options_chain(ticker, expiry=expiry)
+    cache.set(key, result, TTL_OPTIONS)
+    return result
+
+
+@router.post("/alerts")
+def create_alert(body: dict):
+    """Create a price alert.
+
+    body: { ticker, target_price, direction ("above"|"below"), note? }
+    """
+    ticker = (body.get("ticker") or "").strip().upper()
+    target = body.get("target_price")
+    direction = (body.get("direction") or "").lower()
+    note = (body.get("note") or "").strip() or None
+
+    if not ticker:
+        raise HTTPException(status_code=422, detail="ticker is required")
+    if target is None or not isinstance(target, (int, float)):
+        raise HTTPException(status_code=422, detail="target_price must be a number")
+    if direction not in ("above", "below"):
+        raise HTTPException(status_code=422, detail="direction must be 'above' or 'below'")
+
+    session = get_session()
+    try:
+        alert = PriceAlert(ticker=ticker, target_price=float(target), direction=direction, note=note)
+        session.add(alert)
+        session.commit()
+        session.refresh(alert)
+        return _alert_to_dict(alert)
+    finally:
+        session.close()
+
+
+@router.get("/alerts")
+def list_alerts():
+    """Return all alerts (triggered and pending), newest first."""
+    session = get_session()
+    try:
+        alerts = session.query(PriceAlert).order_by(PriceAlert.created_at.desc()).all()
+        return [_alert_to_dict(a) for a in alerts]
+    finally:
+        session.close()
+
+
+@router.delete("/alerts/{alert_id}")
+def delete_alert(alert_id: int):
+    """Delete an alert by ID."""
+    session = get_session()
+    try:
+        alert = session.get(PriceAlert, alert_id)
+        if not alert:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        session.delete(alert)
+        session.commit()
+        return {"deleted": alert_id}
+    finally:
+        session.close()
+
+
+@router.post("/alerts/{alert_id}/seen")
+def mark_alert_seen(alert_id: int):
+    """Mark a triggered alert as seen (dismisses the notification badge)."""
+    session = get_session()
+    try:
+        alert = session.get(PriceAlert, alert_id)
+        if not alert:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        alert.seen = True
+        session.commit()
+        return {"ok": True}
+    finally:
+        session.close()
+
+
+def _alert_to_dict(a: PriceAlert) -> dict:
+    return {
+        "id": a.id,
+        "ticker": a.ticker,
+        "target_price": a.target_price,
+        "direction": a.direction,
+        "note": a.note,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        "triggered_at": a.triggered_at.isoformat() if a.triggered_at else None,
+        "triggered_price": a.triggered_price,
+        "seen": a.seen,
+    }
+
+
+@router.post("/macro-narrative")
+def macro_narrative(request: dict):
+    """Generate an LLM macro synthesis for a stock given pre-fetched macro context."""
+    ticker = request.get("ticker", "")
+    macro_data = request.get("macro_data", {})
+    try:
+        stock = fetch_stock_data(ticker)
+        company_name = stock.info.get("longName", ticker)
+        text = generate_macro_narrative(ticker, company_name, macro_data)
+        return {"narrative": text}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc

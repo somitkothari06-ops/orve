@@ -1,0 +1,22 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/oracle.db
+data/*.db
+node_modules/
+frontend/dist/
+frontend/build/
+.DS_Store
+_trash/
+*.log
+
+# Third-party research reports — personal reference copies only.
+# Per the ORVE IP rule, never store/ingest third-party research into the product repo.
+ACME_Solar_HSBC_Initiation_13Apr2026.md
+LG electrical.md
+Sovrenn_Times_06_Dec_2023.md
+axis.md
+backend/app/static/

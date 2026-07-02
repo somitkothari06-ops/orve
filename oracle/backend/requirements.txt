@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+yfinance
+pandas
+numpy
+scipy
+pandas-ta
+requests
+python-dotenv
+pytest
+beautifulsoup4
+lxml
