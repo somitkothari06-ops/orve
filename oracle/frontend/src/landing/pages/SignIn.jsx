@@ -142,22 +142,20 @@ export default function SignIn() {
       if (mode === 'signin') {
         const { error: authError } = await supabase.auth.signInWithPassword({ email, password })
         if (authError) throw authError
+        navigate('/app', { replace: true })
+        return
       } else if (mode === 'signup') {
         const { error: authError } = await supabase.auth.signUp({
           email, password,
           options: { data: { full_name: name } },
         })
         if (authError) throw authError
+        setSuccess(true)
       } else {
         const { error: authError } = await supabase.auth.resetPasswordForEmail(email)
         if (authError) throw authError
+        setSuccess(true)
       }
-
-      setSuccess(true)
-      if (!localStorage.getItem('orve_user_id')) {
-        localStorage.setItem('orve_user_id', crypto.randomUUID())
-      }
-      navigate('/app')
     } catch (err) {
       setError(err.message)
     } finally {
@@ -229,7 +227,7 @@ export default function SignIn() {
               </p>
               <h1 style={{
                 fontFamily: 'var(--sans)',
-                fontSize: '4.8rem',
+                fontSize: '3.2rem',
                 fontWeight: 700,
                 letterSpacing: '-0.03em',
                 color: 'var(--ink)',
@@ -262,8 +260,8 @@ export default function SignIn() {
                   }}
                 >
                   {mode === 'forgot' && "Reset link sent — check your email."}
-                  {mode === 'signin' && "We'll be in touch. OVRE is in private beta — we'll reach out when your access is ready."}
-                  {mode === 'signup' && "You're on the list. We'll reach out when your access is ready."}
+                  {mode === 'signin' && "Signing you in…"}
+                  {mode === 'signup' && "Account created! Check your email to confirm, then sign in."}
                 </motion.div>
               )}
             </AnimatePresence>
