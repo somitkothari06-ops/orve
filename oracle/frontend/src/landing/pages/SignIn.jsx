@@ -373,10 +373,16 @@ export default function SignIn() {
                   <motion.button
                     type="button"
                     onClick={async () => {
-                      await supabase.auth.signInWithOAuth({
+                      setError('')
+                      setLoading(true)
+                      const { error: oauthError } = await supabase.auth.signInWithOAuth({
                         provider: 'google',
                         options: { redirectTo: `${window.location.origin}/app` },
                       })
+                      if (oauthError) {
+                        setError(oauthError.message)
+                        setLoading(false)
+                      }
                     }}
                     whileHover={{ opacity: 0.88 }}
                     style={{
