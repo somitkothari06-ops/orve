@@ -450,6 +450,10 @@ export default function TerminalView() {
                 ? "Data provider is rate-limited. Try again in a moment."
                 : `Couldn't load ${clean}.`;
         setError(friendly);
+      } finally {
+        // Clear loading on both success and error. Skip if this load was
+        // superseded — a newer loadTicker owns the loading state now.
+        if (!ctrl.signal.aborted) setLoading(false);
       }
   }
 
