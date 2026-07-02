@@ -1,5 +1,5 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://your-backend.fly.dev/api/$1" }
+    { "source": "/api/(.*)", "destination": "https://orve-backend.onrender.com/api/$1" }
   ]
 }
