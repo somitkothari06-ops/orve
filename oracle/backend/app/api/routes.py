@@ -122,14 +122,19 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     indicator_df = compute_indicators(stock.price_history)
     signals = latest_signals(indicator_df)
 
-    dcf_assumptions = build_dcf_assumptions(
-        stock,
-        initial_growth_rate=weights.initial_growth_rate,
-        terminal_growth_rate=weights.terminal_growth_rate,
-        wacc=weights.wacc,
-        projection_years=weights.projection_years,
-    )
-    dcf_scenarios = run_dcf_scenarios(dcf_assumptions)
+    try:
+        dcf_assumptions = build_dcf_assumptions(
+            stock,
+            initial_growth_rate=weights.initial_growth_rate,
+            terminal_growth_rate=weights.terminal_growth_rate,
+            wacc=weights.wacc,
+            projection_years=weights.projection_years,
+        )
+        dcf_scenarios = run_dcf_scenarios(dcf_assumptions)
+    except ValueError as _dcf_err:
+        logger.warning("DCF skipped for %s: %s", stock.ticker, _dcf_err)
+        dcf_assumptions = None
+        dcf_scenarios = None
     multiples = build_multiples_snapshot(stock)
 
     # A financial institution's "free cash flow" doesn't mean what it means
@@ -151,16 +156,13 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         if is_financial_institution
         else BlendWeights(dcf_weight=weights.dcf_weight, multiples_weight=weights.multiples_weight)
     )
+    if dcf_scenarios is None:
+        blend_weights = BlendWeights(dcf_weight=0.0, multiples_weight=1.0)
     blended = blend_valuation(dcf_scenarios, multiples, blend_weights, price)
 
     cone = build_volatility_cone(stock.price_history)
     liquidity = assess_liquidity(stock.price_history)
-    # Same reason DCF is excluded from the blend for a bank/NBFC (its FCF
-    # doesn't mean intrinsic value the way it does for an industrial
-    # business) applies here — a falsifier list narrating WACC/growth
-    # assumptions on top of a DCF that doesn't apply would just dress up
-    # the same fabricated-valuation problem in new UI.
-    scenario_view = None if is_financial_institution else build_scenario_view(dcf_scenarios)
+    scenario_view = None if (is_financial_institution or dcf_scenarios is None) else build_scenario_view(dcf_scenarios)
 
     session = get_session()
     try:
@@ -193,7 +195,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
             "bear": asdict(dcf_scenarios.bear),
             "base": asdict(dcf_scenarios.base),
             "bull": asdict(dcf_scenarios.bull),
-        },
+        } if dcf_scenarios else None,
         "multiples": asdict(multiples),
         "blended": asdict(blended),
         "volatility_cone": asdict(cone),
