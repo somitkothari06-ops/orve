@@ -52,6 +52,9 @@ class ScreenerResult:
     shareholding_as_of: date | None
     fetch_failed: bool
     fetch_failed_reason: str | None = None
+    # Fundamentals parsed from #top-ratios — used as yfinance info fallback
+    fundamentals_raw: dict | None = None
+    company_name: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -63,6 +66,8 @@ class ScreenerResult:
             "roe_pct": self.roe_pct.to_dict(),
             "fetch_failed": self.fetch_failed,
             "fetch_failed_reason": self.fetch_failed_reason,
+            "fundamentals_raw": self.fundamentals_raw,
+            "company_name": self.company_name,
         }
 
 
@@ -189,6 +194,108 @@ def parse_top_ratios(soup: BeautifulSoup) -> dict[str, float]:
     return out
 
 
+def parse_top_ratios_extended(soup: BeautifulSoup) -> dict:
+    """Parse all key-value pairs from #top-ratios into a flat dict.
+
+    Returns keys: pe, market_cap_cr, current_price, book_value, eps_ttm,
+    roe_pct, roce_pct, dividend_yield_pct, face_value, 52w_high, 52w_low.
+    Any unparseable field is simply absent from the dict.
+    """
+    block = soup.select_one("#top-ratios")
+    if block is None:
+        return {}
+
+    KEYS = [
+        ("Market Cap",      "market_cap_cr"),
+        ("Current Price",   "current_price"),
+        ("High / Low",      "high_low"),      # special split
+        ("Stock P/E",       "pe"),
+        ("P/E",             "pe"),            # some pages use P/E
+        ("Book Value",      "book_value"),
+        ("Dividend Yield",  "dividend_yield_pct"),
+        ("ROCE",            "roce_pct"),
+        ("ROE",             "roe_pct"),
+        ("Face Value",      "face_value"),
+        ("EPS (TTM)",       "eps_ttm"),
+        ("Earnings per share", "eps_ttm"),    # alternate label
+    ]
+
+    out: dict = {}
+    for li in block.select("li"):
+        text = li.get_text(" ", strip=True)
+        for label, dest in KEYS:
+            if text.startswith(label):
+                raw = text[len(label):].strip()
+                if dest == "high_low":
+                    parts = raw.split("/")
+                    if len(parts) == 2:
+                        out["52w_high"] = _to_float(parts[0])
+                        out["52w_low"] = _to_float(parts[1])
+                elif dest not in out:  # first match wins (Stock P/E before P/E)
+                    out[dest] = _to_float(raw)
+                break
+    return out
+
+
+def parse_company_name(soup: BeautifulSoup) -> str | None:
+    """Extract company name from screener.in page heading."""
+    h1 = soup.select_one("h1")
+    if h1:
+        return h1.get_text(" ", strip=True).split("|")[0].strip() or None
+    title = soup.title
+    if title:
+        return title.get_text(" ", strip=True).split("|")[0].strip() or None
+    return None
+
+
+def build_yfinance_info_from_screener(raw: dict, company_name: str | None) -> dict:
+    """Convert screener.in parsed ratios into a dict shaped like yfinance info.
+
+    Only fills fields screener.in actually provides; leaves everything else None
+    so callers can safely .get() them without assuming a fabricated value.
+    """
+    price = raw.get("current_price")
+    market_cap_cr = raw.get("market_cap_cr")
+    market_cap = market_cap_cr * 1e7 if market_cap_cr else None   # Cr → ₹
+    shares = (market_cap / price) if (market_cap and price and price > 0) else None
+
+    roe_pct = raw.get("roe_pct")
+    div_yield_pct = raw.get("dividend_yield_pct")
+
+    return {
+        "longName": company_name,
+        "shortName": company_name,
+        "currency": "INR",
+        "financialCurrency": "INR",
+        "currentPrice": price,
+        "regularMarketPrice": price,
+        "marketCap": round(market_cap) if market_cap else None,
+        "sharesOutstanding": round(shares) if shares else None,
+        "trailingPE": raw.get("pe"),
+        "bookValue": raw.get("book_value"),
+        "trailingEps": raw.get("eps_ttm"),
+        "returnOnEquity": roe_pct / 100 if roe_pct is not None else None,
+        "fiftyTwoWeekHigh": raw.get("52w_high"),
+        "fiftyTwoWeekLow": raw.get("52w_low"),
+        "dividendYield": div_yield_pct / 100 if div_yield_pct is not None else None,
+        "country": "India",
+        # Fields screener.in doesn't provide — stay None
+        "totalDebt": None,
+        "totalCash": None,
+        "ebitda": None,
+        "earningsGrowth": None,
+        "revenueGrowth": None,
+        "debtToEquity": None,
+        "operatingMargins": None,
+        "sector": None,
+        "industry": None,
+        "longBusinessSummary": None,
+        "website": None,
+        "fullTimeEmployees": None,
+        "city": None,
+    }
+
+
 def _period_label_to_date(label: str | None) -> date | None:
     """'Mar 2026' -> date(2026, 3, 1). Returns None if unparseable."""
     if not label:
@@ -203,6 +310,8 @@ def _parse_page(html: str) -> ScreenerResult:
     soup = BeautifulSoup(html, "lxml")
     shareholding, latest_period = parse_shareholding_table(soup)
     ratios = parse_top_ratios(soup)
+    fundamentals_raw = parse_top_ratios_extended(soup)
+    company_name = parse_company_name(soup)
     as_of = _period_label_to_date(latest_period) or date.today()
 
     def sh(key: str) -> Datum:
@@ -225,6 +334,8 @@ def _parse_page(html: str) -> ScreenerResult:
         roe_pct=ratio("ROE"),
         shareholding_as_of=as_of,
         fetch_failed=False,
+        fundamentals_raw=fundamentals_raw,
+        company_name=company_name,
     )
 
 
@@ -291,6 +402,8 @@ def _result_from_cached_dict(d: dict) -> ScreenerResult:
         datum_from("promoter_holding_pct"), datum_from("fii_holding_pct"), datum_from("dii_holding_pct"),
         datum_from("public_holding_pct"), datum_from("roce_pct"), datum_from("roe_pct"),
         shareholding_as_of=None, fetch_failed=False,
+        fundamentals_raw=d.get("fundamentals_raw"),
+        company_name=d.get("company_name"),
     )
 
 
@@ -374,6 +487,22 @@ def get_shareholding_pattern(ticker: str) -> dict:
         }
     except Exception as exc:
         return {"fetch_failed": True, "fetch_failed_reason": f"Parse error: {exc}", "current": {}, "history": {}}
+
+
+def get_screener_info(ticker: str) -> dict:
+    """Return a yfinance-info-shaped dict from screener.in for `ticker`.
+
+    Uses the same cache as scrape_screener() (6h TTL) so calling both in the
+    same request costs only one HTTP round-trip. Returns {} on any failure —
+    never raises.
+    """
+    try:
+        result = scrape_screener(ticker)
+        if result.fetch_failed or not result.fundamentals_raw:
+            return {}
+        return build_yfinance_info_from_screener(result.fundamentals_raw, result.company_name)
+    except Exception:
+        return {}
 
 
 def merge_screener_data(ds, result: ScreenerResult):

@@ -50,7 +50,7 @@ except Exception:
 # price refreshes still see fresh data while eliminating the most common case:
 # the user adjusting weights/assumptions and hitting "recompute" repeatedly.
 _STOCK_CACHE: dict[str, tuple[float, "StockData"]] = {}  # key → (expires_at, data)
-_STOCK_CACHE_TTL = 20 * 60  # 20 minutes
+_STOCK_CACHE_TTL = 6 * 60 * 60  # 6 hours — if yfinance returns good data once, keep it all day
 _STOCK_CACHE_LOCK = threading.Lock()
 
 DEFAULT_TICKER = "INFY.NS"
@@ -185,10 +185,31 @@ def fetch_stock_data(ticker: str = DEFAULT_TICKER, period: str = "2y") -> StockD
             attr, val = fut.result()
             results[attr] = val
 
+    info = results.get("info") or {}
+
+    # If yfinance returned an empty info dict (rate-limited or data gap),
+    # fall back to screener.in for the key fundamentals: price, P/E, market cap,
+    # book value, EPS, ROE, 52w high/low. screener.in is India-only and has no
+    # IP-based rate limit, so it reliably fills the gap on Render's shared IPs.
+    if not info.get("currency") and is_nse:
+        try:
+            from app.data.screener import get_screener_info
+            screener_info = get_screener_info(ticker)
+            if screener_info:
+                # screener fills missing keys; don't overwrite anything yfinance DID return
+                merged = {**screener_info}
+                for k, v in info.items():
+                    if v is not None:
+                        merged[k] = v
+                info = merged
+                logger.info("screener.in info fallback used for %s", ticker)
+        except Exception as exc:
+            logger.warning("screener.in info fallback failed for %s: %s", ticker, exc)
+
     result = StockData(
         ticker=ticker,
         price_history=price_history,
-        info=results.get("info", {}),
+        info=info,
         financials=results.get("financials", pd.DataFrame()),
         balance_sheet=results.get("balance_sheet", pd.DataFrame()),
         cashflow=results.get("cashflow", pd.DataFrame()),
