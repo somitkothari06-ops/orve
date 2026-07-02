@@ -13,3 +13,4 @@ python-dotenv
 pytest
 beautifulsoup4
 lxml
+apscheduler
