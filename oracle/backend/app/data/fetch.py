@@ -33,6 +33,17 @@ import yfinance as yf
 
 logger = logging.getLogger(__name__)
 
+# Use curl_cffi to impersonate Chrome — bypasses Yahoo Finance rate limiting
+# on shared IPs (common on Render free tier). Falls back to default session
+# if curl_cffi is unavailable.
+try:
+    from curl_cffi import requests as _curl_requests
+    _YF_SESSION = _curl_requests.Session(impersonate="chrome")
+    logger.info("yfinance: using curl_cffi Chrome session to bypass rate limits")
+except Exception:
+    _YF_SESSION = None
+    logger.info("yfinance: curl_cffi unavailable, using default session")
+
 # ── In-process StockData cache ────────────────────────────────────────────────
 # Avoids re-fetching 5 years of OHLCV + financials on every /analyze call for
 # the same ticker within a short window. TTL is conservative (20 min) so intraday
@@ -134,7 +145,7 @@ def fetch_stock_data(ticker: str = DEFAULT_TICKER, period: str = "2y") -> StockD
                 logger.debug("fetch_stock_data cache hit: %s", key)
                 return cached
 
-    yf_ticker = yf.Ticker(ticker)
+    yf_ticker = yf.Ticker(ticker, session=_YF_SESSION)
 
     price_history = pd.DataFrame()
     yf_error = None
@@ -205,7 +216,7 @@ def fx_rate_to_price_currency(stock: StockData) -> float:
     if not price_currency or not financial_currency or price_currency == financial_currency:
         return 1.0
 
-    fx_ticker = yf.Ticker(f"{financial_currency}{price_currency}=X")
+    fx_ticker = yf.Ticker(f"{financial_currency}{price_currency}=X", session=_YF_SESSION)
     fx_history = fx_ticker.history(period="5d")
     if fx_history.empty:
         raise ValueError(

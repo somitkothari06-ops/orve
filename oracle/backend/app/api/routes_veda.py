@@ -480,7 +480,8 @@ def hunting_ground(ticker: str, min_cr: float = Query(500.0), max_cr: float = Qu
     import yfinance as yf
     mc = None
     try:
-        info = yf.Ticker(ticker).info or {}
+        from app.data.fetch import _YF_SESSION
+        info = yf.Ticker(ticker, session=_YF_SESSION).info or {}
         mc_raw = info.get("marketCap")
         if mc_raw:
             mc = mc_raw / 1e7
