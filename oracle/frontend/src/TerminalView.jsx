@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers } from "./api";
+import { supabase } from "./lib/supabase";
 import Snapshot from "./components/Snapshot";
 import Overview from "./components/Overview";
 import Fundamentals from "./components/Fundamentals";
@@ -529,6 +530,20 @@ export default function TerminalView() {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <TickerSearch onSearch={loadTicker} onOpenChange={setSearchOpen} />
+          <button
+            onClick={async () => { await supabase.auth.signOut(); window.location.href = '/signin'; }}
+            style={{
+              background: 'none', border: '1px solid rgba(255,255,255,0.12)',
+              color: 'var(--ink-3)', fontFamily: 'var(--mono)', fontSize: '0.7rem',
+              letterSpacing: '0.08em', textTransform: 'uppercase',
+              padding: '0.35rem 0.8rem', cursor: 'pointer', borderRadius: '4px',
+              whiteSpace: 'nowrap', transition: 'border-color 0.2s, color 0.2s',
+            }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.3)'; e.currentTarget.style.color = 'var(--ink)'; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = 'rgba(255,255,255,0.12)'; e.currentTarget.style.color = 'var(--ink-3)'; }}
+          >
+            Sign out
+          </button>
         </div>
       </nav>
 
