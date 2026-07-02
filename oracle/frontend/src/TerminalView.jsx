@@ -373,12 +373,23 @@ export default function TerminalView() {
 
   // Per-ticker cache: switching back to a seen stock is instant, no server call.
   // Seeded from localStorage so recent tickers survive page reloads.
-  const LS_CACHE_KEY = "orve_ticker_cache_v1";
+  // Bump the version suffix whenever the analyze response shape changes so
+  // stale entries from an older deploy are dropped instead of rendered.
+  const LS_CACHE_KEY = "orve_ticker_cache_v2";
   const LS_MAX = 5; // keep the 5 most-recently-used tickers
+  const LS_TTL_MS = 6 * 60 * 60 * 1000; // 6h — re-fetch anything older
   const tickerCache = useRef((() => {
     try {
       const stored = localStorage.getItem(LS_CACHE_KEY);
-      if (stored) return new Map(JSON.parse(stored));
+      if (stored) {
+        const now = Date.now();
+        const fresh = JSON.parse(stored).filter(
+          ([, entry]) => entry?.ts && now - entry.ts < LS_TTL_MS
+        );
+        return new Map(fresh);
+      }
+      // One-time cleanup of the pre-v2 poisoned cache key.
+      localStorage.removeItem("orve_ticker_cache_v1");
     } catch { /* corrupt storage — start fresh */ }
     return new Map();
   })());
@@ -397,13 +408,16 @@ export default function TerminalView() {
     if (!clean) return;
     setTicker(clean); setError(null);
 
-    // Serve from cache if available and not a forced refresh
+    // Serve from cache if available, fresh, and not a forced refresh
     if (!force && tickerCache.current.has(clean)) {
-      const { data: cachedData, weights: cachedWeights } = tickerCache.current.get(clean);
-      setData(cachedData);
-      setWeights(cachedWeights);
-      setLoading(false);
-      return;
+      const entry = tickerCache.current.get(clean);
+      if (entry?.ts && Date.now() - entry.ts < LS_TTL_MS) {
+        setData(entry.data);
+        setWeights(entry.weights);
+        setLoading(false);
+        return;
+      }
+      tickerCache.current.delete(clean); // stale — fall through to re-fetch
     }
 
     // Cancel any in-flight load before starting a new one
@@ -419,7 +433,7 @@ export default function TerminalView() {
       const result = await analyze(clean, savedWeights);
       if (ctrl.signal.aborted) return;
       setData(result);
-      tickerCache.current.set(clean, { data: result, weights: savedWeights });
+      tickerCache.current.set(clean, { data: result, weights: savedWeights, ts: Date.now() });
       _persistCache();
       } catch (e) {
         if (ctrl.signal.aborted) return;
