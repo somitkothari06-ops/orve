@@ -26,7 +26,13 @@ def build_dcf_assumptions(
 
     shares_outstanding = stock.info.get("sharesOutstanding")
     if not shares_outstanding:
-        raise ValueError(f"No shares outstanding figure available for {stock.ticker!r}")
+        # Derive from market cap ÷ current price as fallback
+        market_cap = stock.info.get("marketCap")
+        price = latest_price(stock)
+        if market_cap and price:
+            shares_outstanding = market_cap / price / fx
+        else:
+            raise ValueError(f"No shares outstanding figure available for {stock.ticker!r}")
 
     total_debt = (stock.info.get("totalDebt") or 0) * fx
     total_cash = (stock.info.get("totalCash") or 0) * fx
