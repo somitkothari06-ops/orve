@@ -484,15 +484,23 @@ export default function Peers({ data }) {
         <span className="eyebrow">Full Comparison Table</span>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <span style={{ fontSize: 11, color: "var(--ink-4)" }}>Show</span>
-          {LIMIT_OPTIONS.map(opt => (
-            <button key={opt} onClick={() => setLimit(opt)} style={{
-              padding: "3px 10px", borderRadius: 999, fontSize: 11, cursor: "pointer",
-              border: `1px solid ${limit === opt ? "var(--cyan)" : "var(--line)"}`,
-              background: limit === opt ? "rgba(100,200,255,0.1)" : "transparent",
-              color: limit === opt ? "var(--cyan)" : "var(--ink-4)",
-              fontWeight: limit === opt ? 600 : 400,
-            }}>{opt}</button>
-          ))}
+          {LIMIT_OPTIONS.map(opt => {
+            // Disable a limit that can't show anything new — e.g. "10" when the
+            // sector only has 5 peers. Makes it obvious the button isn't broken,
+            // there just aren't more companies. "All" and 5 stay enabled.
+            const availablePeers = peerData?.peers?.length ?? 0;
+            const redundant = opt !== "All" && opt !== 5 && opt > availablePeers;
+            return (
+              <button key={opt} onClick={() => !redundant && setLimit(opt)} disabled={redundant} style={{
+                padding: "3px 10px", borderRadius: 999, fontSize: 11, cursor: redundant ? "not-allowed" : "pointer",
+                border: `1px solid ${limit === opt ? "var(--cyan)" : "var(--line)"}`,
+                background: limit === opt ? "rgba(100,200,255,0.1)" : "transparent",
+                color: redundant ? "var(--ink-5, #3a3a3a)" : limit === opt ? "var(--cyan)" : "var(--ink-4)",
+                opacity: redundant ? 0.4 : 1,
+                fontWeight: limit === opt ? 600 : 400,
+              }} title={redundant ? `Only ${availablePeers} peers in this sector` : undefined}>{opt}</button>
+            );
+          })}
           <span style={{ fontSize: 11, color: atMax ? "var(--ink-4)" : "var(--amber, #f59e0b)" }}>
             · showing {displayedPeers.length + 1} of {total_in_group}
             {!atMax && <span style={{ color: "#f59e0b" }}> (only {total_in_group} in sector)</span>}

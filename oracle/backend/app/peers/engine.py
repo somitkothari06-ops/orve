@@ -297,10 +297,17 @@ def _resolve_peers(sector: str, industry: str, subject_ticker: str) -> list[str]
     """
     from app.peers.universe import get_peers_from_universe
 
+    # Cap the peer fetch. The universe can return ~30 same-sector names, but on
+    # Render each peer costs a ~2s screener scrape (yfinance is rate-limited),
+    # so fetching all of them would blow the request timeout. The universe is
+    # ordered by market cap desc, so the top slice is exactly the set most
+    # likely to survive the market-cap band filter for any given subject.
+    MAX_PEERS_TO_FETCH = 15
+
     # Try dynamic universe first
     universe_peers = get_peers_from_universe(sector, industry, subject_ticker)
     if universe_peers:
-        return universe_peers
+        return universe_peers[:MAX_PEERS_TO_FETCH]
 
     # Fall back to curated map
     s = (sector or "").lower()
