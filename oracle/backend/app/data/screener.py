@@ -40,7 +40,7 @@ FAILURE_CACHE_TTL_MINUTES = 15  # retry sooner after a failure than after a succ
 # Bump whenever the cached payload gains fields (financials_raw, sector, etc.).
 # A cached entry with an older/absent _schema is treated as stale and re-fetched,
 # so new fields populate immediately on deploy instead of waiting out the 6h TTL.
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 _last_request_at: float = 0.0
 _NO_CACHE = object()
@@ -432,6 +432,8 @@ def parse_financials_raw(soup: BeautifulSoup) -> dict:
         "cfo_series":        cfo_s or [],
         "cfi_series":        cfi_s or [],
         "borrowings_series": _series_values(bs, "Borrowings") or [],
+        "op_profit_series":  _series_values(pl, "Operating Profit") or [],
+        "opm_series":        _series_values(pl, "OPM %") or [],
     }
 
 
@@ -574,6 +576,15 @@ def _parse_page(html: str) -> ScreenerResult:
         fundamentals_raw["sector"] = sector
     if industry:
         fundamentals_raw["industry"] = industry
+
+    # Promoter pledge — one of the strongest distress/governance signals in
+    # Indian markets. screener.in exposes it as a "Pledged percentage" row in
+    # the shareholding table (only present when promoters have pledged shares).
+    for _label, _val in shareholding.items():
+        if "pledge" in _label.lower():
+            fundamentals_raw["pledged_pct"] = _val
+            break
+
     as_of = _period_label_to_date(latest_period) or date.today()
 
     def sh(key: str) -> Datum:

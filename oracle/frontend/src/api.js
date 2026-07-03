@@ -47,6 +47,10 @@ export async function analyze(ticker, weights) {
     const { data } = await client.post("/analyze", { ticker, weights });
     return data;
 }
+export async function getTrackRecord() {
+    const { data } = await client.get("/intelligence/track-record");
+    return data;
+}
 export async function getSettings(ticker) {
     const { data } = await client.get(`/settings/${ticker}`);
     return data;

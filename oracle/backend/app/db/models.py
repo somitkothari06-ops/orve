@@ -345,3 +345,32 @@ class VedaStoredReport(Base):
     generated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))
     content: Mapped[dict] = mapped_column(JSON, nullable=False)
     period_start: Mapped[str] = mapped_column(String, nullable=True)  # "2026-07-01" etc.
+
+
+class OrveScoreSnapshot(Base):
+    """A point-in-time record of a stock's ORVE Score, captured whenever the
+    stock is analysed. This is the foundation of honest forward-testing: we log
+    the score + price today, then measure realised forward returns as each
+    cohort matures (30 / 90 / 180 / 365 days). No look-ahead, no survivorship
+    bias — evidence accumulates from the day tracking begins.
+
+    One row per (ticker, calendar day) — re-analysing the same stock on the same
+    day updates the row rather than inflating a single day into many cohorts.
+    """
+
+    __tablename__ = "orve_score_snapshot"
+    __table_args__ = (
+        UniqueConstraint("ticker", "snapshot_date", name="uq_orve_score_ticker_day"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
+    snapshot_date: Mapped[str] = mapped_column(String, nullable=False)  # ISO "YYYY-MM-DD"
+    captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))
+
+    company_name: Mapped[str] = mapped_column(String, nullable=True)
+    sector: Mapped[str] = mapped_column(String, nullable=True)
+    orve_score: Mapped[float] = mapped_column(Float, nullable=False)
+    verdict: Mapped[str] = mapped_column(String, nullable=True)  # BUY | WATCH | AVOID
+    price_at_snapshot: Mapped[float] = mapped_column(Float, nullable=True)
+    pillars: Mapped[dict] = mapped_column(JSON, nullable=True)  # {value, quality, moat, safety, growth}

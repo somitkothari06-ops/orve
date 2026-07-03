@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { motion } from "./motion";
+import { getTrackRecord } from "../api";
 
 const VERDICT_CONFIG = {
   BUY:   { color: "var(--up)",   bg: "rgba(34,197,94,0.10)",  label: "BUY"   },
@@ -115,6 +117,105 @@ function FlagRow({ text, type }) {
   );
 }
 
+const VERDICT_COLOR = { BUY: "var(--up)", WATCH: "var(--warn)", AVOID: "var(--down)" };
+
+function TrackRecord() {
+  const [tr, setTr] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    getTrackRecord()
+      .then((d) => { if (alive) setTr(d); })
+      .catch(() => { if (alive) setTr(null); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, []);
+
+  if (loading) {
+    return (
+      <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>SCORE TRACK RECORD</div>
+        <div style={{ fontSize: 12, color: "var(--ink-4)", marginTop: 10 }}>Loading forward-return evidence…</div>
+      </div>
+    );
+  }
+
+  if (!tr) return null;
+
+  const horizons = tr.horizons_days || [30, 90, 180, 365];
+  const byVerdict = tr.by_verdict || {};
+  const hasMatured = (tr.matured_measured || 0) > 0;
+
+  return (
+    <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>SCORE TRACK RECORD</div>
+        <div style={{ fontSize: 11, color: "var(--ink-4)" }}>
+          {tr.total_snapshots ?? 0} scores logged{tr.tracking_since ? ` since ${tr.tracking_since}` : ""}
+        </div>
+      </div>
+
+      {!hasMatured ? (
+        <div style={{ fontSize: 12.5, color: "var(--ink-3)", lineHeight: 1.6, marginTop: 8 }}>
+          Forward returns are still accumulating. The engine records every score with its date and price,
+          then measures realised returns as each cohort ages past 30 / 90 / 180 / 365 days.
+          Once the first scores mature (≥30 days old), out-of-sample performance by verdict appears here.
+          <div style={{ marginTop: 8, color: "var(--ink-4)", fontSize: 11.5 }}>
+            This is deliberately honest: rather than a backtest that can flatter itself with hindsight,
+            the score proves itself forward, in real time.
+          </div>
+        </div>
+      ) : (
+        <>
+          <div style={{ overflowX: "auto", marginTop: 10 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+              <thead>
+                <tr style={{ color: "var(--ink-4)", fontSize: 10, letterSpacing: "0.06em" }}>
+                  <th style={{ textAlign: "left", padding: "6px 8px" }}>VERDICT</th>
+                  {horizons.map((h) => (
+                    <th key={h} style={{ textAlign: "right", padding: "6px 8px" }}>{h}D AVG</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {["BUY", "WATCH", "AVOID"].map((v) => {
+                  const row = byVerdict[v] || {};
+                  return (
+                    <tr key={v} style={{ borderTop: "1px solid var(--line)" }}>
+                      <td style={{ padding: "8px", fontWeight: 700, color: VERDICT_COLOR[v] }}>{v}</td>
+                      {horizons.map((h) => {
+                        const cell = row[String(h)] || {};
+                        const avg = cell.avg_return_pct;
+                        return (
+                          <td key={h} className="mono" style={{ textAlign: "right", padding: "8px",
+                            color: avg == null ? "var(--ink-5)" : avg >= 0 ? "var(--up)" : "var(--down)" }}>
+                            {avg == null ? "—" : `${avg >= 0 ? "+" : ""}${avg}%`}
+                            {cell.n ? <span style={{ color: "var(--ink-5)", fontSize: 10 }}> ·{cell.n}</span> : null}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--ink-5)", marginTop: 6 }}>
+            ·n = number of matured observations in each cell. Small samples are noisy — weight accordingly.
+          </div>
+        </>
+      )}
+
+      {tr.disclaimer && (
+        <div style={{ fontSize: 10.5, color: "var(--ink-5)", lineHeight: 1.6, marginTop: 10, fontStyle: "italic" }}>
+          {tr.disclaimer}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Intelligence({ data }) {
   const intel = data?.intelligence;
 
@@ -224,6 +325,11 @@ export default function Intelligence({ data }) {
             A higher score (7-9) indicates strong financial health; below 4 warrants caution.
           </div>
         </div>
+      </motion.div>
+
+      {/* ── Track Record (forward-cohort evidence) ────────────────── */}
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.34 }}>
+        <TrackRecord />
       </motion.div>
 
       {/* ── Disclaimer ───────────────────────────────────────────── */}

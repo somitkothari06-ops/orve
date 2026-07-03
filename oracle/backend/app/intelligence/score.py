@@ -59,9 +59,25 @@ def _cagr(series: list) -> float | None:
     if len(vals) < 2:
         return None
     n = len(vals) - 1
-    if vals[-1] <= 0:
+    # CAGR is undefined if either endpoint is non-positive (a fractional power of a
+    # negative base is complex; a zero/negative base is meaningless for growth).
+    if vals[-1] <= 0 or vals[0] <= 0:
         return None
     return ((vals[0] / vals[-1]) ** (1 / n) - 1) * 100
+
+
+def _mean(vals: list[float]) -> float | None:
+    vals = [v for v in vals if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def _stdev(vals: list[float]) -> float | None:
+    vals = [v for v in vals if v is not None]
+    if len(vals) < 2:
+        return None
+    m = sum(vals) / len(vals)
+    var = sum((v - m) ** 2 for v in vals) / (len(vals) - 1)
+    return var ** 0.5
 
 
 # ─── pillar: Value ───────────────────────────────────────────────────────────
@@ -255,6 +271,25 @@ def _safety_pillar(analysis: dict, screener_result=None) -> tuple[float, list[di
             scores.append((10, 0.7))
             signals.append({"label": f"Very low promoter holding {promoter_holding:.1f}% — management alignment risk", "type": "red"})
 
+    # Promoter pledge — a serious governance / distress signal in Indian markets.
+    pledged = None
+    fr = analysis.get("_screener_fundamentals_raw") or {}
+    if fr.get("pledged_pct") is not None:
+        pledged = _safe(fr.get("pledged_pct"))
+    if pledged is not None:
+        if pledged <= 1:
+            scores.append((90, 0.6))
+            signals.append({"label": "No promoter shares pledged — clean", "type": "green"})
+        elif pledged <= 15:
+            scores.append((50, 0.6))
+            signals.append({"label": f"{pledged:.0f}% of promoter holding pledged — watch", "type": "warn"})
+        elif pledged <= 40:
+            scores.append((20, 0.6))
+            signals.append({"label": f"{pledged:.0f}% promoter pledge — elevated governance risk", "type": "red"})
+        else:
+            scores.append((0, 0.6))
+            signals.append({"label": f"{pledged:.0f}% promoter pledge — severe distress signal", "type": "red"})
+
     # Cash coverage: total cash vs total debt
     cash = _safe(fund.get("total_cash"))
     debt = _safe(fund.get("total_debt"))
@@ -287,6 +322,8 @@ def _growth_pillar(analysis: dict, fin: dict | None) -> tuple[float, list[dict]]
     fund = analysis.get("fundamentals") or {}
 
     rev_cagr = _safe(fund.get("revenue_cagr_3y"))
+    if rev_cagr is not None and abs(rev_cagr) < 3:
+        rev_cagr *= 100  # yfinance gives a fraction (0.16 = 16%); screener fallback is already %
     if rev_cagr is None and fin:
         rev_cagr = _cagr(fin.get("sales_series") or [])
     if rev_cagr is not None:
@@ -304,6 +341,8 @@ def _growth_pillar(analysis: dict, fin: dict | None) -> tuple[float, list[dict]]
             signals.append({"label": f"Revenue shrinking at {rev_cagr:.1f}% CAGR", "type": "red"})
 
     earn_cagr = _safe(fund.get("earnings_cagr_3y"))
+    if earn_cagr is not None and abs(earn_cagr) < 3:
+        earn_cagr *= 100
     if earn_cagr is None and fin:
         earn_cagr = _cagr(fin.get("profit_series") or [])
     if earn_cagr is not None:
@@ -333,6 +372,89 @@ def _growth_pillar(analysis: dict, fin: dict | None) -> tuple[float, list[dict]]
             else:
                 scores.append((15, 0.5))
                 signals.append({"label": f"Revenue fell {rev_yoy:.0f}% last year", "type": "red"})
+
+    if not scores:
+        return 50.0, signals
+
+    total_w = sum(w for _, w in scores)
+    score = sum(s * w for s, w in scores) / total_w
+    return round(score, 1), signals
+
+
+# ─── pillar: Moat (durability of competitive advantage) ──────────────────────
+
+def _moat_pillar(analysis: dict, fin: dict | None) -> tuple[float, list[dict]]:
+    """A moat is a competitive advantage that competitors *can't* erode. It has
+    quantitative fingerprints, computed here from multi-year data:
+      1. Persistently high ROCE  — returns competitors can't compete away
+      2. Stable operating margins — pricing power / cost discipline
+      3. Revenue that rarely declines — durable demand
+    No LLM guessing — every sub-signal is grounded in reported financials."""
+    signals = []
+    scores = []
+
+    if not fin:
+        return 50.0, [{"label": "Multi-year data unavailable — moat not assessed", "type": "neutral"}]
+
+    # 1. ROCE persistence — how high is return on capital, sustained?
+    fr = analysis.get("_screener_fundamentals_raw") or {}
+    roce = _safe(fr.get("roce_pct"))
+    if roce is not None:
+        if roce >= 25:
+            scores.append((95, 1.0))
+            signals.append({"label": f"ROCE {roce:.0f}% — high returns signal a strong moat", "type": "green"})
+        elif roce >= 15:
+            scores.append((70, 1.0))
+            signals.append({"label": f"ROCE {roce:.0f}% — decent competitive position", "type": "green"})
+        elif roce >= 10:
+            scores.append((45, 1.0))
+            signals.append({"label": f"ROCE {roce:.0f}% — modest, commodity-like economics", "type": "warn"})
+        else:
+            scores.append((15, 1.0))
+            signals.append({"label": f"ROCE {roce:.0f}% — no evidence of a moat", "type": "red"})
+
+    # 2. Operating-margin stability (pricing power). Use OPM% series if present,
+    #    else derive margin from op-profit / sales.
+    opm_series = [_safe(x) for x in (fin.get("opm_series") or [])]
+    opm_series = [x for x in opm_series if x is not None]
+    if len(opm_series) < 4:
+        op_s = [_safe(x) for x in (fin.get("op_profit_series") or [])]
+        sa_s = [_safe(x) for x in (fin.get("sales_series") or [])]
+        opm_series = [
+            (op / sa * 100) for op, sa in zip(op_s, sa_s)
+            if op is not None and sa is not None and sa > 0
+        ]
+    if len(opm_series) >= 4:
+        recent = opm_series[:6]
+        m = _mean(recent)
+        sd = _stdev(recent)
+        if m is not None and sd is not None and m > 0:
+            cv = sd / abs(m)  # coefficient of variation — lower = more stable
+            if cv <= 0.15 and m >= 15:
+                scores.append((90, 0.9))
+                signals.append({"label": f"Operating margin steady near {m:.0f}% — real pricing power", "type": "green"})
+            elif cv <= 0.30:
+                scores.append((60, 0.9))
+                signals.append({"label": f"Margins fairly stable (~{m:.0f}%)", "type": "neutral"})
+            else:
+                scores.append((25, 0.9))
+                signals.append({"label": f"Margins volatile ({m:.0f}% ± {sd:.0f}) — little pricing power", "type": "warn"})
+
+    # 3. Revenue durability — how often has revenue actually declined?
+    sales = [_safe(x) for x in (fin.get("sales_series") or []) if _safe(x) is not None]
+    if len(sales) >= 4:
+        # series is newest-first; count year-on-year declines
+        declines = sum(1 for i in range(len(sales) - 1) if sales[i] < sales[i + 1])
+        yrs = len(sales) - 1
+        if declines == 0:
+            scores.append((90, 0.7))
+            signals.append({"label": f"Revenue grew every year for {yrs} years — durable demand", "type": "green"})
+        elif declines <= max(1, yrs // 4):
+            scores.append((60, 0.7))
+            signals.append({"label": f"Revenue declined in {declines} of {yrs} years — mostly resilient", "type": "neutral"})
+        else:
+            scores.append((25, 0.7))
+            signals.append({"label": f"Revenue fell in {declines} of {yrs} years — cyclical / fragile", "type": "warn"})
 
     if not scores:
         return 50.0, signals
@@ -403,22 +525,30 @@ def _financial_health_check(analysis: dict, fin: dict | None) -> dict:
 
     roe = _safe(fund.get("return_on_equity"))
     roe_pct = (roe * 100 if roe is not None and abs(roe) < 5 else roe) if roe is not None else None
-    _check("ROE ≥ 12%", None if roe_pct is None else roe_pct >= 12,
-           f"ROE {roe_pct:.1f}% ≥ 12% threshold", f"ROE {roe_pct:.1f}% below 12% threshold")
+    if roe_pct is None:
+        _check("ROE ≥ 12%", None, "", "")
+    else:
+        _check("ROE ≥ 12%", roe_pct >= 12,
+               f"ROE {roe_pct:.1f}% ≥ 12% threshold", f"ROE {roe_pct:.1f}% below 12% threshold")
 
     de = _safe(fund.get("debt_to_equity"))
     de_norm = (de / 100 if de is not None and de > 5 else de) if de is not None else None
     is_bank = analysis.get("is_financial_institution", False)
     if is_bank:
         _check("Leverage acceptable", True, "Financial institution — leverage metric not applicable", "")
+    elif de_norm is None:
+        _check("D/E ≤ 1.0", None, "", "")
     else:
-        _check("D/E ≤ 1.0", None if de_norm is None else de_norm <= 1.0,
+        _check("D/E ≤ 1.0", de_norm <= 1.0,
                f"D/E {de_norm:.2f} within safe limits", f"D/E {de_norm:.2f} exceeds 1.0")
 
     blended = analysis.get("blended") or {}
     upside = _safe(blended.get("upside_pct_base"))
-    _check("Upside to fair value", None if upside is None else upside >= 0,
-           f"Stock trades below estimated fair value (+{upside:.0f}%)", f"Stock appears overvalued ({upside:.0f}% to fair value)")
+    if upside is None:
+        _check("Upside to fair value", None, "", "")
+    else:
+        _check("Upside to fair value", upside >= 0,
+               f"Stock trades below estimated fair value (+{upside:.0f}%)", f"Stock appears overvalued ({upside:.0f}% to fair value)")
 
     scored = [c for c in checks if not c.get("skipped")]
     max_score = len(scored)
@@ -445,6 +575,11 @@ def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[lis
     de_norm = (de / 100 if de is not None and de > 5 else de) if de is not None else None
     if de_norm is not None and de_norm > 2.0 and not analysis.get("is_financial_institution"):
         red.append(f"Dangerously high leverage (D/E {de_norm:.1f}×) — debt servicing risk")
+
+    fr = analysis.get("_screener_fundamentals_raw") or {}
+    pledged = _safe(fr.get("pledged_pct"))
+    if pledged is not None and pledged > 15:
+        red.append(f"{pledged:.0f}% of promoter shares pledged — governance / distress risk")
 
     if fin:
         cfo_s = fin.get("cfo_series") or []
@@ -513,14 +648,16 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
     q_score, q_signals = _quality_pillar(analysis, fin)
     s_score, s_signals = _safety_pillar(analysis, screener_result)
     g_score, g_signals = _growth_pillar(analysis, fin)
+    m_score, m_signals = _moat_pillar(analysis, fin)
 
     # Weighted composite
-    weights = {"value": 0.30, "quality": 0.30, "safety": 0.25, "growth": 0.15}
+    weights = {"value": 0.25, "quality": 0.22, "safety": 0.20, "growth": 0.13, "moat": 0.20}
     orve_score = round(
         v_score * weights["value"] +
         q_score * weights["quality"] +
         s_score * weights["safety"] +
-        g_score * weights["growth"],
+        g_score * weights["growth"] +
+        m_score * weights["moat"],
         1,
     )
 
@@ -532,10 +669,11 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
         "orve_score": orve_score,
         "verdict": verdict,
         "pillars": {
-            "value":   {"score": v_score, "label": "Value",   "weight": 30, "signals": v_signals},
-            "quality": {"score": q_score, "label": "Quality", "weight": 30, "signals": q_signals},
-            "safety":  {"score": s_score, "label": "Safety",  "weight": 25, "signals": s_signals},
-            "growth":  {"score": g_score, "label": "Growth",  "weight": 15, "signals": g_signals},
+            "value":   {"score": v_score, "label": "Value",   "weight": 25, "signals": v_signals},
+            "quality": {"score": q_score, "label": "Quality", "weight": 22, "signals": q_signals},
+            "moat":    {"score": m_score, "label": "Moat",    "weight": 20, "signals": m_signals},
+            "safety":  {"score": s_score, "label": "Safety",  "weight": 20, "signals": s_signals},
+            "growth":  {"score": g_score, "label": "Growth",  "weight": 13, "signals": g_signals},
         },
         "financial_health": health,
         "red_flags": red_flags,

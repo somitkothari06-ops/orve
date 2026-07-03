@@ -298,6 +298,18 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         },
     }
     result["intelligence"] = _compute_intelligence(result, _screener_sr)
+
+    # Record this score for forward-cohort tracking (idempotent per day, never raises).
+    try:
+        from app.intelligence.tracking import record_score_snapshot
+        _sess = get_session()
+        try:
+            record_score_snapshot(_sess, result)
+        finally:
+            _sess.close()
+    except Exception as _trk_err:
+        logger.warning("Score snapshot recording failed for %s: %s", ticker, _trk_err)
+
     return result
 
 
@@ -318,6 +330,29 @@ def analyze_get(ticker: str = "INFY.NS"):
         return cached
     result = _run_analysis(ticker, WeightsInput())
     cache.set(key, result, TTL_ANALYZE)
+    return result
+
+
+@router.get("/intelligence/track-record")
+def intelligence_track_record():
+    """Out-of-sample forward-return evidence for the ORVE Score. Groups realised
+    returns by the verdict assigned at snapshot time. Cached briefly since it
+    fetches live prices for matured cohorts."""
+    key = "intel:track_record"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    from app.intelligence.tracking import compute_track_record
+    session = get_session()
+    try:
+        result = compute_track_record(session)
+    except Exception as exc:
+        logger.warning("track record computation failed: %s", exc)
+        result = {"total_snapshots": 0, "matured_measured": 0, "by_verdict": {}, "samples": [],
+                  "error": "Track record temporarily unavailable"}
+    finally:
+        session.close()
+    cache.set(key, result, 3600)  # 1h — forward returns move slowly
     return result
 
 
