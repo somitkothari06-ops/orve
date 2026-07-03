@@ -5,7 +5,10 @@ import axios from "axios";
 // VITE_API_BASE_URL if you host the API separately.
 const client = axios.create({
     baseURL: import.meta.env.VITE_API_BASE_URL ?? "/api",
-    timeout: 30000, // 30s — don't hang forever if backend is down
+    // 65s: Render's free tier spins down after ~15min idle and takes ~50s to
+    // cold-start. A 30s timeout killed the first request every morning, leaving
+    // the UI stuck on the skeleton until a manual reload hit the warm instance.
+    timeout: 65000,
 });
 
 // Auto-retry on 429 (Yahoo Finance rate-limit) with exponential backoff.
@@ -19,6 +22,15 @@ client.interceptors.response.use(
             config._retryCount = (config._retryCount ?? 0) + 1;
             const delay = 4000 * config._retryCount;
             await new Promise(r => setTimeout(r, delay));
+            return client(config);
+        }
+        // Cold-start resilience: a timeout or network error on the first request
+        // usually means Render is still waking up. Retry once — the instance is
+        // warm by then and the second attempt returns immediately.
+        const isColdStart = err.code === "ECONNABORTED" || err.message?.includes("Network Error");
+        if (config && isColdStart && !config._coldRetry) {
+            config._coldRetry = true;
+            await new Promise(r => setTimeout(r, 2000));
             return client(config);
         }
         // Surface a readable message for every error, not axios internals
