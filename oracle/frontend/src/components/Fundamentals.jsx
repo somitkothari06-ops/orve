@@ -4,14 +4,28 @@ import { motion, AnimatePresence } from "./motion";
 import { fmtNum, fmtPct } from "../format";
 import { getCorporateActions, getBusinessSummary, getShareholding, getBulkDeals } from "../api";
 
+const MISSING = "—";
+
 function fmtMoney(n, currency = "₹") {
-  if (n === null || n === undefined) return "—";
-  if (Math.abs(n) >= 1e7) return `${currency}${(n / 1e7).toFixed(1)}Cr`;
-  if (Math.abs(n) >= 1e5) return `${currency}${(n / 1e5).toFixed(1)}L`;
+  if (n === null || n === undefined) return MISSING;
+  const abs = Math.abs(n);
+  // 1 crore = 1e7 rupees; 1 lakh-crore = 1e5 crore = 1e12 rupees.
+  if (abs >= 1e12) return `${currency}${(n / 1e12).toFixed(2)}L Cr`;  // e.g. ₹17.64L Cr
+  if (abs >= 1e7) return `${currency}${(n / 1e7).toLocaleString("en-IN", { maximumFractionDigits: 0 })}Cr`;
+  if (abs >= 1e5) return `${currency}${(n / 1e5).toFixed(1)}L`;
   return `${currency}${n.toLocaleString("en-IN")}`;
 }
 
+/** True when a value should render as the bare "no data" dash with no
+ * prefix/suffix — i.e. it's null/undefined or already the em-dash placeholder.
+ * Centralising this here kills the whole "—x" / "—%" bug class: no call site
+ * can accidentally staple a unit onto a missing value. */
+function isMissing(value) {
+  return value === null || value === undefined || value === "" || value === MISSING;
+}
+
 function MetricCard({ label, value, prefix, suffix, tone, icon: Icon }) {
+  const missing = isMissing(value);
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -25,9 +39,9 @@ function MetricCard({ label, value, prefix, suffix, tone, icon: Icon }) {
       </div>
       <span className="mono" style={{
         fontSize: 22, fontWeight: 500,
-        color: tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--ink)",
+        color: missing ? "var(--ink-4)" : tone === "up" ? "var(--up)" : tone === "down" ? "var(--down)" : "var(--ink)",
       }}>
-        {prefix}{value}{suffix}
+        {missing ? MISSING : <>{prefix}{value}{suffix}</>}
       </span>
     </motion.div>
   );
