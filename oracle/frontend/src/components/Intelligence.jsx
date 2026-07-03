@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "./motion";
-import { getTrackRecord } from "../api";
+import { getTrackRecord, getScoreHistory } from "../api";
 
 const VERDICT_CONFIG = {
   BUY:   { color: "var(--up)",   bg: "rgba(34,197,94,0.10)",  label: "BUY"   },
@@ -119,6 +119,74 @@ function FlagRow({ text, type }) {
 
 const VERDICT_COLOR = { BUY: "var(--up)", WATCH: "var(--warn)", AVOID: "var(--down)" };
 
+// ─── Score Trajectory Sparkline ──────────────────────────────────────────────
+
+function ScoreSparkline({ points }) {
+  if (!points || points.length < 2) return null;
+  const W = 200, H = 44, PAD = 4;
+  const scores = points.map((p) => p.score);
+  const lo = Math.min(...scores) - 5;
+  const hi = Math.max(...scores) + 5;
+  const span = hi - lo || 1;
+  const n = points.length;
+  const xs = points.map((_, i) => PAD + (i / (n - 1)) * (W - PAD * 2));
+  const ys = scores.map((s) => H - PAD - ((s - lo) / span) * (H - PAD * 2));
+  const pathD = xs.map((x, i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(" ");
+  const last = scores[n - 1];
+  const lineColor = last >= 70 ? "var(--up)" : last >= 50 ? "var(--warn)" : "var(--down)";
+  return (
+    <svg width={W} height={H} style={{ overflow: "visible" }}>
+      <path d={pathD} fill="none" stroke={lineColor} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" opacity={0.85} />
+      <circle cx={xs[n - 1]} cy={ys[n - 1]} r={3} fill={lineColor} />
+    </svg>
+  );
+}
+
+function ScoreTrajectory({ ticker }) {
+  const [hist, setHist] = useState(null);
+
+  useEffect(() => {
+    if (!ticker) return;
+    let alive = true;
+    getScoreHistory(ticker).then((d) => { if (alive) setHist(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, [ticker]);
+
+  if (!hist || !hist.points?.length) return null;
+
+  const pts = hist.points;
+  const first = pts[0], last = pts[pts.length - 1];
+  const delta = hist.delta;
+  const trendColor = hist.trend === "improving" ? "var(--up)" : hist.trend === "declining" ? "var(--down)" : "var(--ink-4)";
+  const trendArrow = hist.trend === "improving" ? "↑" : hist.trend === "declining" ? "↓" : "→";
+
+  return (
+    <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "14px 20px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>SCORE TRAJECTORY</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ fontSize: 11, color: "var(--ink-4)" }}>since {first.date}</span>
+          <span className="mono" style={{ fontSize: 13, fontWeight: 700, color: trendColor }}>
+            {trendArrow} {delta >= 0 ? "+" : ""}{delta} pts
+          </span>
+        </div>
+      </div>
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 20 }}>
+        <ScoreSparkline points={pts} />
+        <div style={{ fontSize: 11, color: "var(--ink-4)", lineHeight: 1.7 }}>
+          <div>{pts.length} data point{pts.length !== 1 ? "s" : ""}</div>
+          <div style={{ color: trendColor, fontWeight: 600 }}>{hist.trend}</div>
+        </div>
+      </div>
+      {pts.length === 1 && (
+        <div style={{ fontSize: 11, color: "var(--ink-5)", marginTop: 6 }}>
+          Only one reading so far. Come back after a few more analyses to see the trend.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TrackRecord() {
   const [tr, setTr] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -216,7 +284,7 @@ function TrackRecord() {
   );
 }
 
-export default function Intelligence({ data }) {
+export default function Intelligence({ data, ticker }) {
   const intel = data?.intelligence;
 
   if (!intel || intel.orve_score == null) {
@@ -326,6 +394,37 @@ export default function Intelligence({ data }) {
           </div>
         </div>
       </motion.div>
+
+      {/* ── Sector Context ───────────────────────────────────────── */}
+      {intel.sector_context && intel.sector_context.n >= 3 && (
+        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2, delay: 0.28 }}>
+          <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "12px 20px" }}>
+            <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 10 }}>
+              SECTOR CONTEXT — {intel.sector_context.sector?.toUpperCase()} ({intel.sector_context.n} stocks)
+            </div>
+            <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
+              {[
+                { label: "Median P/E", val: intel.sector_context.median_pe, fmt: (v) => `${v.toFixed(0)}×` },
+                { label: "Median ROE", val: intel.sector_context.median_roe, fmt: (v) => `${v.toFixed(0)}%` },
+                { label: "Median ROCE", val: intel.sector_context.median_roce, fmt: (v) => `${v.toFixed(0)}%` },
+                { label: "Median D/E", val: intel.sector_context.median_de, fmt: (v) => v.toFixed(1) },
+              ].filter((x) => x.val != null).map(({ label, val, fmt }) => (
+                <div key={label}>
+                  <div style={{ fontSize: 10, color: "var(--ink-4)", marginBottom: 2 }}>{label}</div>
+                  <div className="mono" style={{ fontSize: 13, color: "var(--ink-2)", fontWeight: 600 }}>{fmt(val)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* ── Score Trajectory ─────────────────────────────────────── */}
+      {(ticker || data?.ticker) && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.30 }}>
+          <ScoreTrajectory ticker={ticker || data?.ticker} />
+        </motion.div>
+      )}
 
       {/* ── Track Record (forward-cohort evidence) ────────────────── */}
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.34 }}>

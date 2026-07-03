@@ -114,19 +114,37 @@ def _value_pillar(analysis: dict) -> tuple[float, list[dict]]:
 
     fund = analysis.get("fundamentals") or {}
     pe = _safe(fund.get("trailing_pe"))
+    sm = analysis.get("_sector_medians")
     if pe is not None and pe > 0:
-        if pe < 15:
-            s_pe = 90
-            signals.append({"label": f"P/E {pe:.1f}× — value territory", "type": "green"})
-        elif pe < 25:
-            s_pe = 65
-            signals.append({"label": f"P/E {pe:.1f}× — fair", "type": "neutral"})
-        elif pe < 40:
-            s_pe = 40
-            signals.append({"label": f"P/E {pe:.1f}× — moderately expensive", "type": "warn"})
+        # If we have sector median PE, use it to contextualise the absolute valuation
+        med_pe = sm.get("median_pe") if sm else None
+        if med_pe and med_pe > 0:
+            pe_vs_sector = (pe - med_pe) / med_pe * 100
+            if pe_vs_sector < -15:
+                s_pe = 85
+                signals.append({"label": f"P/E {pe:.1f}× — {abs(pe_vs_sector):.0f}% cheaper than {sm['sector']} sector median ({med_pe:.0f}×)", "type": "green"})
+            elif pe_vs_sector < 15:
+                s_pe = 60
+                signals.append({"label": f"P/E {pe:.1f}× — in line with {sm['sector']} sector ({med_pe:.0f}× median)", "type": "neutral"})
+            elif pe_vs_sector < 40:
+                s_pe = 35
+                signals.append({"label": f"P/E {pe:.1f}× — {pe_vs_sector:.0f}% premium to {sm['sector']} sector median", "type": "warn"})
+            else:
+                s_pe = 10
+                signals.append({"label": f"P/E {pe:.1f}× — {pe_vs_sector:.0f}% premium to sector, needs extraordinary growth to justify", "type": "red"})
         else:
-            s_pe = 15
-            signals.append({"label": f"P/E {pe:.1f}× — expensive", "type": "red"})
+            if pe < 15:
+                s_pe = 90
+                signals.append({"label": f"P/E {pe:.1f}× — value territory", "type": "green"})
+            elif pe < 25:
+                s_pe = 65
+                signals.append({"label": f"P/E {pe:.1f}× — fair", "type": "neutral"})
+            elif pe < 40:
+                s_pe = 40
+                signals.append({"label": f"P/E {pe:.1f}× — moderately expensive", "type": "warn"})
+            else:
+                s_pe = 15
+                signals.append({"label": f"P/E {pe:.1f}× — expensive", "type": "red"})
         scores.append((s_pe, 0.5))
 
     if not scores:
@@ -189,6 +207,23 @@ def _quality_pillar(analysis: dict, fin: dict | None) -> tuple[float, list[dict]
         else:
             scores.append((0, 0.8))
             signals.append({"label": f"ROE {roe_pct:.1f}% — negative (loss-making)", "type": "red"})
+
+    # Sector-relative context for ROE / ROCE
+    sm = analysis.get("_sector_medians")
+    if sm and sm.get("n", 0) >= 3:
+        med_roe = sm.get("median_roe")
+        med_roce = sm.get("median_roce")
+        # Add a sector-relative signal, but don't create a new score component —
+        # just augment the existing signals list to inform the user.
+        fund_roe = _safe(analysis.get("fundamentals", {}).get("return_on_equity"))
+        if fund_roe is not None and abs(fund_roe) < 5:
+            fund_roe *= 100
+        if fund_roe is not None and med_roe is not None:
+            pct_vs = (fund_roe - med_roe) / abs(med_roe) * 100 if med_roe != 0 else 0
+            if pct_vs > 20:
+                signals.append({"label": f"ROE {pct_vs:.0f}% above {sm['sector']} sector median ({med_roe:.0f}%)", "type": "green"})
+            elif pct_vs < -20:
+                signals.append({"label": f"ROE {abs(pct_vs):.0f}% below {sm['sector']} sector median ({med_roe:.0f}%)", "type": "warn"})
 
     # Earnings quality: CFO vs net profit
     if fin:
@@ -629,6 +664,75 @@ def _verdict(score: float, red_flags: list[str]) -> str:
 
 # ─── Public API ──────────────────────────────────────────────────────────────
 
+def _get_sector_medians(sector: str | None) -> dict | None:
+    """Look up sector medians from the VEDA ranking DB. Returns None if no
+    universe has been run yet — the scoring degrades to absolute thresholds."""
+    if not sector:
+        return None
+    try:
+        from app.db.models import VedaRankingSnapshot
+        from app.db.session import get_session
+        session = get_session()
+        try:
+            latest = (
+                session.query(VedaRankingSnapshot.run_id)
+                .order_by(VedaRankingSnapshot.analyzed_at.desc())
+                .first()
+            )
+            if not latest:
+                return None
+            run_id = latest[0]
+            rows = session.query(VedaRankingSnapshot).filter_by(run_id=run_id).all()
+            roe_vals, roce_vals, de_vals, pe_vals = [], [], [], []
+            for r in rows:
+                if r.is_error or not r.raw_analysis:
+                    continue
+                row_sector = r.sector or (r.raw_analysis.get("fundamentals") or {}).get("sector")
+                if row_sector != sector:
+                    continue
+                fund = r.raw_analysis.get("fundamentals") or {}
+                roe = fund.get("return_on_equity")
+                if roe is not None:
+                    if abs(roe) < 5:
+                        roe *= 100
+                    roe_vals.append(roe)
+                de = fund.get("debt_to_equity")
+                if de is not None:
+                    if de > 5:
+                        de /= 100
+                    de_vals.append(de)
+                pe = fund.get("trailing_pe")
+                if pe is not None and 0 < pe < 200:
+                    pe_vals.append(pe)
+                roce = ((r.raw_analysis.get("_screener_fundamentals_raw") or {}).get("roce_pct"))
+                if roce is not None:
+                    roce_vals.append(roce)
+
+            def med(vals):
+                if not vals:
+                    return None
+                s = sorted(vals)
+                n = len(s)
+                return s[n // 2] if n % 2 == 1 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+            n_stocks = len(roe_vals) or len(pe_vals) or 0
+            if n_stocks < 3:
+                return None  # not enough peers for meaningful relative scoring
+
+            return {
+                "sector": sector,
+                "n": n_stocks,
+                "median_roe": med(roe_vals),
+                "median_roce": med(roce_vals),
+                "median_de": med(de_vals),
+                "median_pe": med(pe_vals),
+            }
+        finally:
+            session.close()
+    except Exception:
+        return None
+
+
 def compute_orve_score(analysis: dict, screener_result=None) -> dict:
     """
     Takes the _run_analysis() dict + optionally a ScreenerResult.
@@ -643,6 +747,12 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
                 analysis["_screener_fundamentals_raw"] = fundamentals_raw
         except Exception:
             pass
+
+    # Sector-relative context — enriches signals if VEDA universe has been run.
+    sector = (analysis.get("fundamentals") or {}).get("sector")
+    sector_medians = _get_sector_medians(sector)
+    if sector_medians:
+        analysis["_sector_medians"] = sector_medians
 
     v_score, v_signals = _value_pillar(analysis)
     q_score, q_signals = _quality_pillar(analysis, fin)
@@ -678,4 +788,5 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
         "financial_health": health,
         "red_flags": red_flags,
         "green_flags": green_flags,
+        "sector_context": sector_medians,  # None until VEDA universe is run
     }

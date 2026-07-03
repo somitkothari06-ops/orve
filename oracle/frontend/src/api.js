@@ -199,6 +199,20 @@ export async function vedaCalibration() {
     return data;
 }
 
+// ─── Intelligence: Screener / History / Sector Medians ───────────
+export async function screenerSearch(filters = {}) {
+    const { data } = await client.get("/veda/screener", { params: filters });
+    return data;
+}
+export async function getScoreHistory(ticker) {
+    const { data } = await client.get(`/veda/score-history/${ticker}`);
+    return data;
+}
+export async function getSectorMedians() {
+    const { data } = await client.get("/veda/sector-medians");
+    return data;
+}
+
 // ─── Phase 6: Reporting ───────────────────────────────────────────
 export async function vedaEodReport() {
     const { data } = await client.get("/veda/report/eod");

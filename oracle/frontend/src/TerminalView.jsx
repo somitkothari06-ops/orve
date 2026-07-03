@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Gauge, Target, BarChart3, Scale, Settings2, LineChart, BookOpenText, Layers,
-  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain,
+  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers } from "./api";
@@ -22,6 +22,7 @@ import Portfolio from "./components/Portfolio";
 import Options from "./components/Options";
 import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
 import Intelligence from "./components/Intelligence";
+import Discover from "./components/Discover";
 import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, SPRING } from "./design-system";
 
 
@@ -45,6 +46,7 @@ const NAV = [
   { key: "Earnings", label: "Earnings", icon: CalendarDays },
   { key: "Options", label: "Options", icon: Activity },
   { key: "Alerts", label: "Alerts", icon: Bell },
+  { key: "Discover", label: "Discover", icon: Telescope },
   { key: "Watchlist", label: "Watchlist", icon: Star },
   { key: "Portfolio", label: "Portfolio", icon: Briefcase },
 ];
@@ -635,6 +637,11 @@ export default function TerminalView() {
               </motion.div>
             </PageTransition>
           )}
+          {active === "Discover" && (
+            <PageTransition key="Discover" mode="stack">
+              <Discover onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
+            </PageTransition>
+          )}
           {active === "Watchlist" && (
             <PageTransition key="Watchlist" mode="stack">
               <Watchlist onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />
@@ -664,7 +671,7 @@ export default function TerminalView() {
             <PageTransition key={active} mode="kinetic">
               <StaggerSet stagger={0.04}>
                 {active === "Snapshot" && <Snapshot data={data} onSeeDetails={() => setActive("Workbench")} />}
-                {active === "Intelligence" && <Intelligence data={data} />}
+                {active === "Intelligence" && <Intelligence data={data} ticker={data?.ticker} />}
                 {active === "Range" && <Overview data={data} />}
                 {active === "Fundamentals" && <Fundamentals data={data} />}
                 {active === "Workbench" && <Valuation ticker={data.ticker} />}

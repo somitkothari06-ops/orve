@@ -683,3 +683,244 @@ def watchlist_alerts_endpoint():
     from app.veda.intel import watchlist_alerts
     alerts = watchlist_alerts()
     return {"alerts": alerts, "count": len(alerts)}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCREENER  /api/veda/screener
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/screener")
+def screener(
+    verdict: str = Query(None),          # BUY | WATCH | AVOID
+    sector: str = Query(None),
+    min_score: float = Query(None),
+    max_score: float = Query(None),
+    min_upside: float = Query(None),
+    max_de: float = Query(None),         # debt/equity ratio (0-1 normalised)
+    min_roe: float = Query(None),        # %
+    min_roce: float = Query(None),       # %
+    sort_by: str = Query("orve_score"),  # orve_score | upside_pct | roe | roce | moat_score
+    sort_dir: str = Query("desc"),
+    limit: int = Query(50),
+):
+    """Filter + rank the analysed universe by ORVE Score and fundamentals.
+    Reads from VedaRankingSnapshot.raw_analysis (which carries the intelligence
+    block produced by compute_orve_score).  Only stocks with a valid ORVE Score
+    are returned."""
+    session = get_session()
+    try:
+        # Latest run
+        latest = (
+            session.query(VedaRankingSnapshot.run_id)
+            .order_by(VedaRankingSnapshot.analyzed_at.desc())
+            .first()
+        )
+        if latest is None:
+            return {"stocks": [], "total": 0, "sectors": []}
+        run_id = latest[0]
+
+        rows = session.query(VedaRankingSnapshot).filter_by(run_id=run_id).all()
+        results = []
+        sectors_seen = set()
+
+        for r in rows:
+            if r.is_error or not r.raw_analysis:
+                continue
+            ra = r.raw_analysis
+            intel = ra.get("intelligence") or {}
+            score = intel.get("orve_score")
+            if score is None:
+                continue
+
+            pillars = intel.get("pillars") or {}
+            fund = ra.get("fundamentals") or {}
+            blended = ra.get("blended") or {}
+
+            row_verdict = intel.get("verdict")
+            row_sector = r.sector or fund.get("sector")
+            row_roe = fund.get("return_on_equity")
+            if row_roe is not None and abs(row_roe) < 5:
+                row_roe = row_roe * 100
+            row_de = fund.get("debt_to_equity")
+            if row_de is not None and row_de > 5:
+                row_de = row_de / 100
+            row_roce = (ra.get("_screener_fundamentals_raw") or {}).get("roce_pct")
+            row_upside = blended.get("upside_pct_base")
+
+            # Apply filters
+            if verdict and row_verdict != verdict:
+                continue
+            if sector and row_sector != sector:
+                continue
+            if min_score is not None and score < min_score:
+                continue
+            if max_score is not None and score > max_score:
+                continue
+            if min_upside is not None and (row_upside is None or row_upside < min_upside):
+                continue
+            if max_de is not None and row_de is not None and row_de > max_de:
+                continue
+            if min_roe is not None and (row_roe is None or row_roe < min_roe):
+                continue
+            if min_roce is not None and (row_roce is None or row_roce < min_roce):
+                continue
+
+            if row_sector:
+                sectors_seen.add(row_sector)
+
+            results.append({
+                "ticker": r.ticker,
+                "company_name": r.company_name,
+                "sector": row_sector,
+                "orve_score": round(score, 1),
+                "verdict": row_verdict,
+                "current_price": r.current_price,
+                "upside_pct": row_upside,
+                "roe": round(row_roe, 1) if row_roe is not None else None,
+                "roce": round(row_roce, 1) if row_roce is not None else None,
+                "de_ratio": round(row_de, 2) if row_de is not None else None,
+                "pe": fund.get("trailing_pe"),
+                "moat_score": (pillars.get("moat") or {}).get("score"),
+                "value_score": (pillars.get("value") or {}).get("score"),
+                "safety_score": (pillars.get("safety") or {}).get("score"),
+                "green_flags": intel.get("green_flags") or [],
+                "red_flags": intel.get("red_flags") or [],
+                "analyzed_at": r.analyzed_at.isoformat() if r.analyzed_at else None,
+            })
+
+        # Sort
+        rev = sort_dir == "desc"
+        results.sort(key=lambda x: (x.get(sort_by) or 0), reverse=rev)
+        results = results[:max(1, min(limit, 200))]
+
+        return {
+            "stocks": results,
+            "total": len(results),
+            "sectors": sorted(sectors_seen),
+            "run_id": run_id,
+        }
+    finally:
+        session.close()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCORE HISTORY  /api/veda/score-history/{ticker}
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/score-history/{ticker}")
+def score_history(ticker: str):
+    """Return the ORVE Score history for one ticker from OrveScoreSnapshot."""
+    from app.db.models import OrveScoreSnapshot
+    session = get_session()
+    try:
+        rows = (
+            session.query(OrveScoreSnapshot)
+            .filter_by(ticker=ticker.upper())
+            .order_by(OrveScoreSnapshot.snapshot_date.asc())
+            .all()
+        )
+        points = []
+        for r in rows:
+            pillars = r.pillars or {}
+            points.append({
+                "date": r.snapshot_date,
+                "score": r.orve_score,
+                "verdict": r.verdict,
+                "price": r.price_at_snapshot,
+                "pillars": pillars,
+            })
+        if not points:
+            return {"ticker": ticker.upper(), "points": [], "trend": None}
+
+        # Compute simple trend: compare last vs first score
+        first, last = points[0]["score"], points[-1]["score"]
+        delta = round(last - first, 1)
+        trend = "improving" if delta >= 3 else "declining" if delta <= -3 else "stable"
+
+        return {
+            "ticker": ticker.upper(),
+            "points": points,
+            "trend": trend,
+            "delta": delta,
+            "first_date": points[0]["date"],
+            "latest_score": last,
+        }
+    finally:
+        session.close()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTOR MEDIANS  /api/veda/sector-medians
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/sector-medians")
+def sector_medians():
+    """Return median ORVE Score + key metrics per sector from the latest run.
+    Used by the sector-relative scoring enhancement."""
+    session = get_session()
+    try:
+        latest = (
+            session.query(VedaRankingSnapshot.run_id)
+            .order_by(VedaRankingSnapshot.analyzed_at.desc())
+            .first()
+        )
+        if latest is None:
+            return {"sectors": {}}
+        run_id = latest[0]
+        rows = session.query(VedaRankingSnapshot).filter_by(run_id=run_id).all()
+
+        from collections import defaultdict
+        by_sector: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+
+        for r in rows:
+            if r.is_error or not r.raw_analysis:
+                continue
+            ra = r.raw_analysis
+            intel = ra.get("intelligence") or {}
+            fund = ra.get("fundamentals") or {}
+            sector = r.sector or fund.get("sector")
+            if not sector:
+                continue
+
+            score = intel.get("orve_score")
+            pe = fund.get("trailing_pe")
+            roe = fund.get("return_on_equity")
+            if roe is not None and abs(roe) < 5:
+                roe = roe * 100
+            de = fund.get("debt_to_equity")
+            if de is not None and de > 5:
+                de = de / 100
+            pillars = intel.get("pillars") or {}
+            moat = (pillars.get("moat") or {}).get("score")
+
+            if score is not None:
+                by_sector[sector]["orve_score"].append(score)
+            if pe is not None and 0 < pe < 200:
+                by_sector[sector]["pe"].append(pe)
+            if roe is not None:
+                by_sector[sector]["roe"].append(roe)
+            if de is not None:
+                by_sector[sector]["de"].append(de)
+            if moat is not None:
+                by_sector[sector]["moat"].append(moat)
+
+        def _median(vals):
+            if not vals:
+                return None
+            s = sorted(vals)
+            n = len(s)
+            return round(s[n // 2] if n % 2 == 1 else (s[n // 2 - 1] + s[n // 2]) / 2, 1)
+
+        out = {}
+        for sec, metrics in by_sector.items():
+            out[sec] = {
+                "n": len(metrics.get("orve_score", [])),
+                "median_orve_score": _median(metrics.get("orve_score", [])),
+                "median_pe": _median(metrics.get("pe", [])),
+                "median_roe": _median(metrics.get("roe", [])),
+                "median_de": _median(metrics.get("de", [])),
+                "median_moat": _median(metrics.get("moat", [])),
+            }
+        return {"sectors": out}
+    finally:
+        session.close()
