@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
-import { BookOpen, Plus, Trash2, CheckCircle, TrendingUp, TrendingDown, Minus, AlertTriangle, X } from "lucide-react";
-import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed } from "../api";
+import { BookOpen, Trash2, AlertTriangle, X, TrendingUp } from "lucide-react";
+import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed, getAntiPortfolio } from "../api";
 import { fmtNum } from "../format";
 
 const ACTION_COLOR = { BUY: "var(--up)", SELL: "var(--down)", WATCH: "var(--ink-3)" };
@@ -186,7 +186,7 @@ function LogModal({ ticker, companyName, prefill, onClose, onSaved }) {
 }
 
 // ---------- Single Journal Entry Card ----------
-function EntryCard({ entry, onDelete, onReviewed, onSelectTicker }) {
+function EntryCard({ entry, onDelete, onReviewed, onSelectTicker, onSellThesis }) {
   const due = dueForReview(entry);
   const ageLabel = entry.age_days != null
     ? entry.age_days < 30 ? `${entry.age_days}d ago`
@@ -269,6 +269,33 @@ function EntryCard({ entry, onDelete, onReviewed, onSelectTicker }) {
               >Mark reviewed</button>
             </div>
           )}
+
+          {/* Sell-thesis prompt */}
+          {entry.sell_review_needed && (
+            <div style={{
+              display: "flex", alignItems: "flex-start", gap: 6,
+              marginTop: 8, padding: "8px 10px", borderRadius: 6,
+              background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.18)",
+            }}>
+              <TrendingUp size={12} style={{ color: "var(--up)", flexShrink: 0, marginTop: 1 }} />
+              <div style={{ flex: 1 }}>
+                <span style={{ fontSize: 11, color: "var(--up)", fontWeight: 600 }}>
+                  Up {entry.current_return_pct > 0 ? "+" : ""}{entry.current_return_pct}% since you bought.
+                </span>
+                <span style={{ fontSize: 11, color: "var(--ink-4)", marginLeft: 4 }}>
+                  Your original margin of safety no longer exists. What's your reason for holding?
+                </span>
+              </div>
+              <button
+                onClick={() => onSellThesis?.(entry)}
+                style={{
+                  fontSize: 10, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap",
+                  background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.25)",
+                  color: "var(--down)", borderRadius: 4, padding: "2px 8px",
+                }}
+              >Log sell thesis</button>
+            </div>
+          )}
         </div>
 
         <button
@@ -282,11 +309,87 @@ function EntryCard({ entry, onDelete, onReviewed, onSelectTicker }) {
   );
 }
 
+// ---------- Anti-Portfolio Section ----------
+function AntiPortfolio({ onSelectTicker }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    getAntiPortfolio()
+      .then(d => { setData(d); setLoading(false); })
+      .catch(() => setLoading(false));
+  }, []);
+
+  const stocks = data?.stocks || [];
+  if (!loading && stocks.length === 0) return null;
+
+  return (
+    <div style={{ marginTop: 40 }}>
+      <div
+        style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, cursor: "pointer" }}
+        onClick={() => setShow(s => !s)}
+      >
+        <span className="eyebrow" style={{ fontSize: 11, color: "var(--ink-4)" }}>
+          Anti-Portfolio — stocks you looked at but passed on ({stocks.length})
+        </span>
+        <span style={{ fontSize: 10, color: "var(--ink-5)" }}>{show ? "▲" : "▼"}</span>
+      </div>
+      {show && (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--panel-3)", textAlign: "left" }}>
+                {["Stock", "Verdict then", "Score", "First looked", "Price then", "Price now", "Return"].map(h => (
+                  <th key={h} style={{ padding: "6px 0", color: "var(--ink-4)", fontWeight: 500 }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {stocks.map(s => (
+                <tr
+                  key={s.ticker}
+                  style={{ borderBottom: "1px solid var(--panel-2)", cursor: "pointer" }}
+                  onClick={() => onSelectTicker?.(s.ticker)}
+                >
+                  <td style={{ padding: "8px 0" }}>
+                    <div style={{ fontWeight: 600, color: "var(--ink)" }}>{s.ticker.replace(".NS","").replace(".BO","")}</div>
+                    <div style={{ fontSize: 10, color: "var(--ink-4)" }}>{s.company_name}</div>
+                  </td>
+                  <td>
+                    <span style={{
+                      fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3,
+                      color: s.verdict_then === "BUY" ? "var(--up)" : s.verdict_then === "AVOID" ? "var(--down)" : "var(--ink-3)",
+                      background: s.verdict_then === "BUY" ? "rgba(34,197,94,0.08)" : s.verdict_then === "AVOID" ? "rgba(239,68,68,0.08)" : "var(--panel-2)",
+                    }}>{s.verdict_then || "—"}</span>
+                  </td>
+                  <td style={{ color: "var(--ink-3)" }}>{s.score_then?.toFixed(0) || "—"}</td>
+                  <td style={{ color: "var(--ink-4)" }}>{s.first_looked}</td>
+                  <td style={{ color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>₹{fmtNum(s.price_then, 0)}</td>
+                  <td style={{ color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>{s.price_now ? `₹${fmtNum(s.price_now, 0)}` : "—"}</td>
+                  <td>
+                    {s.return_pct != null ? (
+                      <span style={{ color: s.return_pct >= 0 ? "var(--up)" : "var(--down)", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>
+                        {s.return_pct >= 0 ? "+" : ""}{s.return_pct}%
+                      </span>
+                    ) : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- Main Journal Page ----------
 export default function Journal({ onSelectTicker }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("ALL");
+  const [sellThesisEntry, setSellThesisEntry] = useState(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -372,8 +475,28 @@ export default function Journal({ onSelectTicker }) {
             onDelete={handleDelete}
             onReviewed={handleReviewed}
             onSelectTicker={onSelectTicker}
+            onSellThesis={entry => setSellThesisEntry(entry)}
           />
         ))
+      )}
+
+      <AntiPortfolio onSelectTicker={onSelectTicker} />
+
+      {sellThesisEntry && (
+        <LogModal
+          ticker={sellThesisEntry.ticker}
+          prefill={{
+            action: "SELL",
+            orve_score: sellThesisEntry.orve_score,
+            verdict: sellThesisEntry.verdict,
+            fair_value: sellThesisEntry.fair_value,
+            margin_of_safety_pct: sellThesisEntry.margin_of_safety_pct,
+            drivers: sellThesisEntry.drivers || [],
+            triggers: sellThesisEntry.triggers || [],
+          }}
+          onClose={() => setSellThesisEntry(null)}
+          onSaved={() => { setSellThesisEntry(null); load(); }}
+        />
       )}
     </div>
   );
