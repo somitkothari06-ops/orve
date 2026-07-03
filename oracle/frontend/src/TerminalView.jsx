@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Gauge, Target, BarChart3, Scale, Settings2, LineChart, BookOpenText, Layers,
-  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope, Trophy,
+  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope, Trophy, BookOpen,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen } from "./api";
@@ -24,6 +24,7 @@ import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
 import Intelligence from "./components/Intelligence";
 import Discover from "./components/Discover";
 import TrackRecord from "./components/TrackRecord";
+import Journal, { LogModal } from "./components/Journal";
 import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, SPRING } from "./design-system";
 
 
@@ -49,6 +50,7 @@ const NAV = [
   { key: "Alerts", label: "Alerts", icon: Bell },
   { key: "Discover", label: "Discover", icon: Telescope },
   { key: "TrackRecord", label: "Track Record", icon: Trophy },
+  { key: "Journal", label: "Journal", icon: BookOpen },
   { key: "Watchlist", label: "Watchlist", icon: Star },
   { key: "Portfolio", label: "Portfolio", icon: Briefcase },
 ];
@@ -399,6 +401,7 @@ export default function TerminalView() {
   const [error, setError] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [dockHover, setDockHover] = useState(null);
+  const [journalModal, setJournalModal] = useState(false);
   const debounceRef = useRef(null);
   const loadAbortRef = useRef(null);
 
@@ -667,6 +670,11 @@ export default function TerminalView() {
               <TrackRecord onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
             </PageTransition>
           )}
+          {active === "Journal" && (
+            <PageTransition key="Journal" mode="stack">
+              <Journal onSelectTicker={(t) => { loadTicker(t); setActive("Intelligence"); }} />
+            </PageTransition>
+          )}
           {active === "Watchlist" && (
             <PageTransition key="Watchlist" mode="stack">
               <Watchlist onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />
@@ -696,7 +704,24 @@ export default function TerminalView() {
             <PageTransition key={active} mode="kinetic">
               <StaggerSet stagger={0.04}>
                 {active === "Snapshot" && <Snapshot data={data} onSeeDetails={() => setActive("Workbench")} />}
-                {active === "Intelligence" && <Intelligence data={data} ticker={data?.ticker} />}
+                {active === "Intelligence" && (
+                  <>
+                    <Intelligence data={data} ticker={data?.ticker} />
+                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                      <button
+                        onClick={() => setJournalModal(true)}
+                        style={{
+                          display: "flex", alignItems: "center", gap: 6,
+                          fontSize: 12, fontWeight: 600, padding: "8px 16px",
+                          background: "var(--panel-2)", border: "1px solid var(--panel-3)",
+                          borderRadius: 8, cursor: "pointer", color: "var(--ink-3)",
+                        }}
+                      >
+                        <BookOpen size={14} /> Log Decision
+                      </button>
+                    </div>
+                  </>
+                )}
                 {active === "Range" && <Overview data={data} />}
                 {active === "Fundamentals" && <Fundamentals data={data} />}
                 {active === "Workbench" && <Valuation ticker={data.ticker} />}
@@ -716,6 +741,25 @@ export default function TerminalView() {
         alerts={alerts}
         onDismiss={id => setAlerts(prev => prev.map(a => a.id === id ? { ...a, seen: true } : a))}
       />
+
+      {journalModal && data && (
+        <LogModal
+          ticker={data.ticker}
+          companyName={data.company_name}
+          prefill={{
+            price_at_decision: data.current_price,
+            orve_score: data.intelligence?.orve_score,
+            verdict: data.intelligence?.verdict,
+            fair_value: data.intelligence?.valuation?.fair_value,
+            margin_of_safety_pct: data.intelligence?.valuation?.margin_of_safety,
+            drivers: data.intelligence?.thesis?.drivers,
+            triggers: data.intelligence?.thesis?.triggers,
+            pillars: data.intelligence?.pillars,
+          }}
+          onClose={() => setJournalModal(false)}
+          onSaved={() => setJournalModal(false)}
+        />
+      )}
 
       <motion.nav className="frosted-dock"
         initial={{ y: 80, opacity: 0 }}

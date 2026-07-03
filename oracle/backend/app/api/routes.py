@@ -1042,3 +1042,113 @@ def delete_intelligence_alert(alert_id: int):
         return {"status": "deleted"}
     finally:
         session.close()
+
+
+# ---------------------------------------------------------------------------
+# Decision Journal
+# ---------------------------------------------------------------------------
+
+class DecisionLogCreate(BaseModel):
+    ticker: str
+    company_name: str | None = None
+    action: str  # BUY | SELL | WATCH
+    price_at_decision: float | None = None
+    quantity: float | None = None
+    orve_score: float | None = None
+    verdict: str | None = None
+    fair_value: float | None = None
+    margin_of_safety_pct: float | None = None
+    drivers: list[str] | None = None
+    triggers: list[str] | None = None
+    pillars: dict | None = None
+    notes: str | None = None
+
+
+@router.get("/journal")
+def list_journal():
+    """Return all decision log entries, newest first."""
+    from app.db.models import DecisionLog
+    session = get_session()
+    try:
+        rows = session.query(DecisionLog).order_by(DecisionLog.created_at.desc()).all()
+        return {"decisions": [
+            {
+                "id": r.id,
+                "ticker": r.ticker,
+                "company_name": r.company_name,
+                "action": r.action,
+                "price_at_decision": r.price_at_decision,
+                "quantity": r.quantity,
+                "orve_score": r.orve_score,
+                "verdict": r.verdict,
+                "fair_value": r.fair_value,
+                "margin_of_safety_pct": r.margin_of_safety_pct,
+                "drivers": r.drivers,
+                "triggers": r.triggers,
+                "pillars": r.pillars,
+                "notes": r.notes,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+                "age_days": (datetime.now(timezone.utc) - r.created_at).days if r.created_at else None,
+            }
+            for r in rows
+        ]}
+    finally:
+        session.close()
+
+
+@router.post("/journal")
+def create_journal_entry(body: DecisionLogCreate):
+    """Log a new investment decision."""
+    from app.db.models import DecisionLog
+    session = get_session()
+    try:
+        entry = DecisionLog(
+            ticker=body.ticker.upper(),
+            company_name=body.company_name,
+            action=body.action.upper(),
+            price_at_decision=body.price_at_decision,
+            quantity=body.quantity,
+            orve_score=body.orve_score,
+            verdict=body.verdict,
+            fair_value=body.fair_value,
+            margin_of_safety_pct=body.margin_of_safety_pct,
+            drivers=body.drivers,
+            triggers=body.triggers,
+            pillars=body.pillars,
+            notes=body.notes,
+        )
+        session.add(entry)
+        session.commit()
+        session.refresh(entry)
+        return {"id": entry.id, "status": "created"}
+    finally:
+        session.close()
+
+
+@router.delete("/journal/{entry_id}")
+def delete_journal_entry(entry_id: int):
+    from app.db.models import DecisionLog
+    session = get_session()
+    try:
+        e = session.get(DecisionLog, entry_id)
+        if e:
+            session.delete(e)
+            session.commit()
+        return {"status": "deleted"}
+    finally:
+        session.close()
+
+
+@router.post("/journal/{entry_id}/review")
+def mark_journal_reviewed(entry_id: int):
+    from app.db.models import DecisionLog
+    session = get_session()
+    try:
+        e = session.get(DecisionLog, entry_id)
+        if e:
+            e.reviewed_at = datetime.now(timezone.utc)
+            session.commit()
+        return {"status": "ok"}
+    finally:
+        session.close()

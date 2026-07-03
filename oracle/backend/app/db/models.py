@@ -394,3 +394,33 @@ class OrveScoreAlert(Base):
     detail: Mapped[str] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))
     seen: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class DecisionLog(Base):
+    """Records *why* the user bought or sold a stock — the thesis at decision time.
+    At review milestones (30/90/180d) the app confronts the user: which drivers
+    held, which triggers fired, and whether the original thesis is still intact."""
+
+    __tablename__ = "decision_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    company_name: Mapped[str] = mapped_column(String, nullable=True)
+
+    action: Mapped[str] = mapped_column(String, nullable=False)  # "BUY" | "SELL" | "WATCH"
+    price_at_decision: Mapped[float] = mapped_column(Float, nullable=True)
+    quantity: Mapped[float] = mapped_column(Float, nullable=True)
+
+    orve_score: Mapped[float] = mapped_column(Float, nullable=True)
+    verdict: Mapped[str] = mapped_column(String, nullable=True)
+    fair_value: Mapped[float] = mapped_column(Float, nullable=True)
+    margin_of_safety_pct: Mapped[float] = mapped_column(Float, nullable=True)
+
+    # Thesis snapshot at decision time
+    drivers: Mapped[list] = mapped_column(JSON, nullable=True)   # [str] key thesis drivers
+    triggers: Mapped[list] = mapped_column(JSON, nullable=True)  # [str] watch triggers
+    pillars: Mapped[dict] = mapped_column(JSON, nullable=True)   # {value, quality, moat, safety, growth}
+    notes: Mapped[str] = mapped_column(Text, nullable=True)      # user free text
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)

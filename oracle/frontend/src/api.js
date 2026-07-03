@@ -289,3 +289,21 @@ export const DEFAULT_WEIGHTS = {
     wacc: 0.11,
     projection_years: 5,
 };
+
+// Decision Journal
+export async function getJournal() {
+    const { data } = await client.get("/journal");
+    return data;
+}
+export async function createJournalEntry(entry) {
+    const { data } = await client.post("/journal", entry);
+    return data;
+}
+export async function deleteJournalEntry(id) {
+    const { data } = await client.delete(`/journal/${id}`);
+    return data;
+}
+export async function markJournalReviewed(id) {
+    const { data } = await client.post(`/journal/${id}/review`);
+    return data;
+}
