@@ -761,6 +761,44 @@ def get_screener_info(ticker: str) -> dict:
         return {}
 
 
+def parse_quarterly_earnings(soup: BeautifulSoup) -> list[dict]:
+    """Parse screener.in's #quarters table into a list of quarterly results.
+
+    Returns [{period, sales_cr, net_profit_cr, eps}, ...] oldest→latest.
+    Empty list on any parse failure. Used as the earnings-tab fallback when
+    yfinance earnings_dates is unavailable (rate-limited on Render). Note
+    screener has no analyst estimates, so there is no surprise/beat data —
+    the frontend shows reported EPS + YoY growth instead.
+    """
+    q = _parse_financial_table(soup, "#quarters")
+    periods = q.get("") or []
+    if not periods:
+        return []
+    sales = q.get("Sales") or []
+    profit = q.get("Net Profit") or q.get("Profit after tax") or []
+    eps = q.get("EPS in Rs") or []
+    out = []
+    for i, period in enumerate(periods):
+        out.append({
+            "period": period,
+            "sales_cr": sales[i] if i < len(sales) else None,
+            "net_profit_cr": profit[i] if i < len(profit) else None,
+            "eps": eps[i] if i < len(eps) else None,
+        })
+    return out
+
+
+def get_quarterly_earnings(ticker: str) -> list[dict]:
+    """Fetch quarterly earnings from screener.in for the earnings-tab fallback.
+    Returns [] on any failure — never raises."""
+    try:
+        html = _fetch_html(ticker)
+        soup = BeautifulSoup(html, "lxml")
+        return parse_quarterly_earnings(soup)
+    except Exception:
+        return []
+
+
 def patch_info_from_screener(ticker: str, info: dict) -> dict:
     """Fill missing fields in a yfinance-style `info` dict from screener.in.
 

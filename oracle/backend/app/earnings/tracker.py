@@ -79,32 +79,77 @@ def _trend(surprises: list[float]) -> str:
     return "stable"
 
 
+def _screener_earnings_fallback(ticker: str) -> dict | None:
+    """Build an earnings view from screener.in quarterly results when yfinance
+    has no earnings_dates (rate-limited on Render). Reports ACTUAL EPS and
+    YoY growth per quarter — screener has no analyst estimates, so there is no
+    beat/miss/surprise. Returns None if screener also has nothing."""
+    if not ticker.upper().endswith((".NS", ".BO")):
+        return None
+    try:
+        from app.data.screener import get_quarterly_earnings
+        quarters = get_quarterly_earnings(ticker)
+    except Exception:
+        return None
+    rows = [q for q in quarters if q.get("eps") is not None]
+    if len(rows) < 2:
+        return None
+
+    # Build history newest→oldest, with YoY growth (same quarter, 4 back)
+    history = []
+    n = len(rows)
+    for idx in range(n - 1, -1, -1):
+        q = rows[idx]
+        yoy = None
+        if idx - 4 >= 0:
+            prev = rows[idx - 4].get("eps")
+            if prev and prev != 0:
+                yoy = round((q["eps"] - prev) / abs(prev) * 100, 1)
+        history.append({
+            "date": q["period"],
+            "eps_estimate": None,       # screener has no analyst estimates
+            "reported_eps": q["eps"],
+            "surprise_pct": None,
+            "growth_yoy_pct": yoy,
+            "beat": None,
+        })
+        if len(history) >= 8:
+            break
+
+    growths = [h["growth_yoy_pct"] for h in history if h["growth_yoy_pct"] is not None]
+    avg_growth = round(sum(growths) / len(growths), 1) if growths else None
+    return {
+        "source": "screener",
+        "next_earnings": None,
+        "history": history,
+        "streak": None,
+        "beat_rate": None,
+        "avg_surprise_pct": None,
+        "avg_growth_yoy_pct": avg_growth,
+        "trend": _trend(growths) if len(growths) >= 2 else "stable",
+        "analyst_view": None,
+        "no_data_reason": None,
+    }
+
+
 def build_earnings_tracker(ticker: str) -> dict:
     """Return earnings calendar + surprise analysis for the given NSE ticker."""
+    _empty = {
+        "next_earnings": None, "history": [], "streak": None, "beat_rate": None,
+        "avg_surprise_pct": None, "trend": None,
+        "no_data_reason": "No earnings data available for this stock",
+    }
     try:
-        ed = yf.Ticker(ticker).earnings_dates
+        from app.data.fetch import _YF_SESSION
+        ed = yf.Ticker(ticker, session=_YF_SESSION).earnings_dates
     except Exception as e:
         logger.warning("earnings_dates fetch failed for %s: %s", ticker, e)
-        return {
-            "next_earnings": None,
-            "history": [],
-            "streak": None,
-            "beat_rate": None,
-            "avg_surprise_pct": None,
-            "trend": None,
-            "no_data_reason": f"Could not fetch earnings data: {e}",
-        }
+        ed = None
 
     if ed is None or ed.empty:
-        return {
-            "next_earnings": None,
-            "history": [],
-            "streak": None,
-            "beat_rate": None,
-            "avg_surprise_pct": None,
-            "trend": None,
-            "no_data_reason": "No earnings data available for this stock",
-        }
+        # yfinance has nothing — try screener quarterly results
+        fallback = _screener_earnings_fallback(ticker)
+        return fallback if fallback is not None else _empty
 
     # ── Split into future (not yet reported) and past ──────────────────────────
     now = datetime.now(timezone.utc)

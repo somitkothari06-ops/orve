@@ -138,6 +138,41 @@ function HistoryTable({ history }) {
   if (!history || history.length === 0) {
     return <p className="text-zinc-500 text-sm">No historical earnings data available.</p>
   }
+  // Screener mode: no analyst estimates → show reported EPS + YoY growth instead
+  // of beat/miss-vs-estimate. Detected when no row carries an estimate.
+  const hasEstimates = history.some((h) => h.eps_estimate != null)
+
+  if (!hasEstimates) {
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-white/10 text-zinc-500 text-xs uppercase tracking-wider">
+              <th className="py-2 text-left font-medium">Quarter</th>
+              <th className="py-2 text-right font-medium">Reported Profit/Share</th>
+              <th className="py-2 pl-4 font-medium text-right">YoY growth</th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((h, i) => (
+              <tr key={i} className="border-b border-white/5 hover:bg-white/3 transition-colors">
+                <td className="py-2.5 text-zinc-300 tabular-nums">{h.date}</td>
+                <td className="py-2.5 text-right font-medium tabular-nums text-zinc-200">
+                  {h.reported_eps != null ? `₹${h.reported_eps}` : "—"}
+                </td>
+                <td className={`py-2.5 pl-4 text-right font-medium tabular-nums ${
+                  h.growth_yoy_pct == null ? "text-zinc-600" : h.growth_yoy_pct >= 0 ? "text-emerald-400" : "text-red-400"
+                }`}>
+                  {h.growth_yoy_pct == null ? "—" : `${h.growth_yoy_pct >= 0 ? "+" : ""}${h.growth_yoy_pct}%`}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
+
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -314,7 +349,8 @@ export default function Earnings({ data }) {
 
   if (!earningsData) return null
 
-  const { next_earnings, history, streak, beat_rate, avg_surprise_pct, trend, analyst_view, no_data_reason } = earningsData
+  const { source, next_earnings, history, streak, beat_rate, avg_surprise_pct, avg_growth_yoy_pct, trend, analyst_view, no_data_reason } = earningsData
+  const isScreener = source === "screener"
 
   if (no_data_reason && !history?.length) {
     return (
@@ -335,10 +371,48 @@ export default function Earnings({ data }) {
         <p className="text-sm text-zinc-500 mt-0.5">{data.company_name} · last {history?.length ?? 0} reported quarters</p>
       </div>
 
+      {isScreener && (
+        <div className="bg-amber-400/5 border border-amber-400/20 rounded-xl px-4 py-3 text-xs text-amber-300/80">
+          Showing <span className="font-semibold">actual reported results</span> from screener.in. Analyst
+          estimates (and therefore beat/miss vs. consensus) aren't available for this stock — figures below
+          are real EPS and year-over-year growth.
+        </div>
+      )}
+
       {/* Next earnings */}
-      <NextEarningsCard next={next_earnings} />
+      {!isScreener && <NextEarningsCard next={next_earnings} />}
 
       {/* Stat cards */}
+      {isScreener ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          <StatCard
+            icon={TrendingUp}
+            label="Avg YoY EPS Growth"
+            value={avg_growth_yoy_pct != null ? `${avg_growth_yoy_pct > 0 ? "+" : ""}${avg_growth_yoy_pct}%` : "—"}
+            sub="average year-over-year growth across reported quarters"
+            accent={avg_growth_yoy_pct > 0 ? "green" : avg_growth_yoy_pct < 0 ? "red" : "grey"}
+          />
+          <StatCard
+            icon={Target}
+            label="Latest EPS"
+            value={history?.[0]?.reported_eps != null ? `₹${history[0].reported_eps}` : "—"}
+            sub={`reported ${history?.[0]?.date ?? ""}`}
+            accent="grey"
+          />
+          <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-zinc-400 text-xs font-medium uppercase tracking-widest">
+              <TrendIcon trend={trend} />
+              EPS Growth Trend
+            </div>
+            <div className={`text-2xl font-bold capitalize ${trend === "improving" ? "text-emerald-400" : trend === "deteriorating" ? "text-amber-400" : "text-zinc-300"}`}>
+              {trend === "deteriorating" ? "Slowing" : trend === "improving" ? "Accelerating" : trend ?? "—"}
+            </div>
+            <div className="text-xs text-zinc-500">
+              {trend === "deteriorating" ? "Growing, but slower each quarter" : trend === "improving" ? "Growing faster each quarter" : "Growth is steady"}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           icon={Target}
@@ -374,9 +448,10 @@ export default function Earnings({ data }) {
           </div>
         </div>
       </div>
+      )}
 
       {/* Analyst view */}
-      <AnalystView av={analyst_view} />
+      {!isScreener && <AnalystView av={analyst_view} />}
 
       {/* History table */}
       <div className="bg-white/5 border border-white/10 rounded-xl p-5">
