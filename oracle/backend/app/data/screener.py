@@ -476,6 +476,7 @@ def build_yfinance_info_from_screener(
         "currentPrice": price,
         "regularMarketPrice": price,
         "marketCap": round(market_cap) if market_cap else None,
+        "enterpriseValue": round(market_cap + (borrowings_cr or 0) * CR) if market_cap else None,
         "sharesOutstanding": round(shares) if shares else None,
         "trailingPE": raw.get("pe"),
         "bookValue": raw.get("book_value"),

@@ -138,6 +138,9 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         try:
             from app.data.screener import scrape_screener, build_yfinance_info_from_screener
             _sr = scrape_screener(ticker)
+            # Stale cache entries may lack financials_raw — force live re-fetch
+            if not _sr.fetch_failed and (_sr.financials_raw is None or _sr.fundamentals_raw is None):
+                _sr = scrape_screener(ticker, use_cache=False)
             if not _sr.fetch_failed:
                 if _sr.financials_raw:
                     _screener_fin = _sr.financials_raw

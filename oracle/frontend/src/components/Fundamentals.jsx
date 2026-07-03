@@ -795,8 +795,8 @@ export default function Fundamentals({ data }) {
           <MetricCard label="Book Value" value={bv != null ? `${currency}${bv.toFixed(2)}` : "—"} icon={FileText} />
           <MetricCard label="Market Cap" value={mcap != null ? fmtMoney(mcap, currency) : "—"} icon={Info} />
           <MetricCard label="Enterprise Value" value={ev != null ? fmtMoney(ev, currency) : "—"} icon={TrendingUp} />
-          <MetricCard label="EV/EBITDA" value={evEbitda?.toFixed(1)} suffix="x" icon={TrendingDown} />
-          <MetricCard label="P/B" value={pb?.toFixed(2)} suffix="x" icon={FileText} />
+          <MetricCard label="EV/EBITDA" value={evEbitda != null ? evEbitda.toFixed(1) : "—"} suffix={evEbitda != null ? "x" : ""} icon={TrendingDown} />
+          <MetricCard label="P/B" value={pb != null ? pb.toFixed(2) : "—"} suffix={pb != null ? "x" : ""} icon={FileText} />
           <MetricCard label="ROE" value={f.return_on_equity != null ? `${(f.return_on_equity * 100).toFixed(1)}%` : "—"} icon={TrendingUp} />
           <MetricCard label="D/E" value={f.debt_to_equity != null ? f.debt_to_equity.toFixed(2) : "—"} suffix="x" icon={TrendingDown} />
           <MetricCard label="Revenue CAGR" value={f.revenue_cagr_3y != null ? `${(f.revenue_cagr_3y * 100).toFixed(1)}%` : "—"} icon={TrendingUp} />
@@ -839,11 +839,11 @@ export default function Fundamentals({ data }) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--ink-3)", marginBottom: 4 }}>
                 <span>Current P/E</span>
-                <span className="mono" style={{ color: "var(--ink)" }}>{pe?.toFixed(2) ?? "—"}x</span>
+                <span className="mono" style={{ color: "var(--ink)" }}>{pe != null ? `${pe.toFixed(2)}x` : "—"}</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--ink-3)", marginBottom: 4 }}>
                 <span>Historical Avg P/E</span>
-                <span className="mono" style={{ color: "var(--ink)" }}>{peHistorical?.toFixed(2) ?? "—"}x</span>
+                <span className="mono" style={{ color: "var(--ink)" }}>{peHistorical != null ? `${peHistorical.toFixed(2)}x` : "—"}</span>
               </div>
               <div style={{ height: 4, background: "var(--panel-2)", borderRadius: 999, overflow: "hidden", marginTop: 4 }}>
                 {pe != null && peHistorical != null && (
@@ -864,11 +864,11 @@ export default function Fundamentals({ data }) {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--ink-3)", marginBottom: 4 }}>
                 <span>Current P/B</span>
-                <span className="mono" style={{ color: "var(--ink)" }}>{pb?.toFixed(2) ?? "—"}x</span>
+                <span className="mono" style={{ color: "var(--ink)" }}>{pb != null ? `${pb.toFixed(2)}x` : "—"}</span>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--ink-3)", marginBottom: 4 }}>
                 <span>EV/EBITDA</span>
-                <span className="mono" style={{ color: "var(--ink)" }}>{evEbitda?.toFixed(1) ?? "—"}x</span>
+                <span className="mono" style={{ color: "var(--ink)" }}>{evEbitda != null ? `${evEbitda.toFixed(1)}x` : "—"}</span>
               </div>
               <div style={{ height: 4, background: "var(--panel-2)", borderRadius: 999, overflow: "hidden", marginTop: 4 }}>
                 {evEbitda != null && (
