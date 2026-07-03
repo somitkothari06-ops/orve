@@ -127,6 +127,17 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         indicator_df = stock.price_history.copy()
         signals = []
 
+    # Fetch screener financials for DCF fallback when yfinance cashflow is empty
+    _screener_fin = None
+    if ticker.upper().endswith((".NS", ".BO")):
+        try:
+            from app.data.screener import scrape_screener
+            _sr = scrape_screener(ticker)
+            if not _sr.fetch_failed and _sr.financials_raw:
+                _screener_fin = _sr.financials_raw
+        except Exception:
+            pass
+
     try:
         dcf_assumptions = build_dcf_assumptions(
             stock,
@@ -134,6 +145,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
             terminal_growth_rate=weights.terminal_growth_rate,
             wacc=weights.wacc,
             projection_years=weights.projection_years,
+            screener_financials=_screener_fin,
         )
         dcf_scenarios = run_dcf_scenarios(dcf_assumptions)
     except ValueError as _dcf_err:

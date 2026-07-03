@@ -251,12 +251,12 @@ def parse_company_name(soup: BeautifulSoup) -> str | None:
     return None
 
 
-def _parse_financial_table(soup: BeautifulSoup, section_id: str) -> dict[str, float | None]:
-    """Parse the latest-year column from a screener.in financial table.
+def _parse_financial_table(soup: BeautifulSoup, section_id: str) -> dict[str, list[float | None]]:
+    """Parse a screener.in financial table into a full time-series.
 
-    Returns {row_label_cleaned: value_in_crore} for the most recent period.
-    Values are raw Crore figures (the unit screener.in uses). Returns {} on
-    any parse failure so callers always get a dict they can .get() safely.
+    Returns {row_label: [v_oldest, ..., v_latest]} where each value is in
+    ₹ Crore (screener.in's native unit). The header row (period labels) is
+    stored under the empty-string key "". Returns {} on any parse failure.
     """
     section = soup.select_one(section_id)
     if section is None:
@@ -265,54 +265,78 @@ def _parse_financial_table(soup: BeautifulSoup, section_id: str) -> dict[str, fl
     if table is None:
         return {}
 
-    out: dict[str, float | None] = {}
+    out: dict[str, list] = {}
     for tr in table.select("tr"):
         cells = [td.get_text(" ", strip=True) for td in tr.select("td,th")]
         if len(cells) < 2:
             continue
         label = _strip_expand_marker(cells[0]).rstrip("+").strip()
-        if not label:
-            continue
-        # Last cell is the most recent period
-        val = _to_float(cells[-1])
-        out[label] = val
+        values = cells[1:]
+        if label == "":
+            # Header row — period labels like ["Mar 2022", "Mar 2023", ...]
+            out[""] = values
+        else:
+            out[label] = [_to_float(v) for v in values]
     return out
 
 
-def parse_financials_raw(soup: BeautifulSoup) -> dict:
-    """Extract latest-year figures from P&L, balance sheet, and cash flow tables.
+def _latest(series: list[float | None] | None) -> float | None:
+    """Last non-None value from a time-series list."""
+    if not series:
+        return None
+    for v in reversed(series):
+        if v is not None:
+            return v
+    return None
 
-    All monetary values are in ₹ Crore (screener.in's native unit). Returns a
-    flat dict with clearly named keys; absent rows produce None values.
+
+def _series_values(table: dict, *keys: str) -> list[float | None] | None:
+    """Return the first matching row series from a parsed table."""
+    for k in keys:
+        if k in table:
+            return table[k]
+    return None
+
+
+def parse_financials_raw(soup: BeautifulSoup) -> dict:
+    """Extract full time-series + latest-year figures from screener.in tables.
+
+    All monetary values are in ₹ Crore. Returns a dict with:
+    - Scalar fields (latest year): sales_cr, operating_profit_cr, etc.
+    - Series fields (all years): sales_series, net_profit_series, cfo_series, cfi_series
+      Each series is a list [oldest, ..., latest] aligned to period_labels.
+    - period_labels: list of period strings e.g. ["Mar 2020", ..., "Mar 2025"]
     """
     pl = _parse_financial_table(soup, "#profit-loss")
     bs = _parse_financial_table(soup, "#balance-sheet")
     cf = _parse_financial_table(soup, "#cash-flow")
 
-    def cr(d: dict, *keys: str) -> float | None:
-        for k in keys:
-            v = d.get(k)
-            if v is not None:
-                return v
-        return None
+    sales_s    = _series_values(pl, "Sales")
+    profit_s   = _series_values(pl, "Net Profit", "Profit after tax")
+    cfo_s      = _series_values(cf, "Cash from Operating Activity")
+    cfi_s      = _series_values(cf, "Cash from Investing Activity")
 
     return {
-        # P&L
-        "sales_cr":            cr(pl, "Sales"),
-        "operating_profit_cr": cr(pl, "Operating Profit"),
-        "net_profit_cr":       cr(pl, "Net Profit", "Profit after tax"),
-        "interest_cr":         cr(pl, "Interest"),
-        "depreciation_cr":     cr(pl, "Depreciation"),
-        "eps_ttm":             cr(pl, "EPS in Rs"),
-        # Balance sheet
-        "borrowings_cr":       cr(bs, "Borrowings"),
-        "equity_capital_cr":   cr(bs, "Equity Capital"),
-        "reserves_cr":         cr(bs, "Reserves"),
-        "investments_cr":      cr(bs, "Investments"),
-        # Cash flow
-        "cfo_cr":              cr(cf, "Cash from Operating Activity"),
-        "cfi_cr":              cr(cf, "Cash from Investing Activity"),
-        "cff_cr":              cr(cf, "Cash from Financing Activity"),
+        # Latest-year scalars
+        "sales_cr":            _latest(sales_s),
+        "operating_profit_cr": _latest(_series_values(pl, "Operating Profit")),
+        "net_profit_cr":       _latest(profit_s),
+        "interest_cr":         _latest(_series_values(pl, "Interest")),
+        "depreciation_cr":     _latest(_series_values(pl, "Depreciation")),
+        "eps_ttm":             _latest(_series_values(pl, "EPS in Rs")),
+        "borrowings_cr":       _latest(_series_values(bs, "Borrowings")),
+        "equity_capital_cr":   _latest(_series_values(bs, "Equity Capital")),
+        "reserves_cr":         _latest(_series_values(bs, "Reserves")),
+        "investments_cr":      _latest(_series_values(bs, "Investments")),
+        "cfo_cr":              _latest(cfo_s),
+        "cfi_cr":              _latest(_series_values(cf, "Cash from Investing Activity")),
+        "cff_cr":              _latest(_series_values(cf, "Cash from Financing Activity")),
+        # Multi-year series — used by DCF fallback and CAGR computation
+        "period_labels":  pl.get("") or cf.get("") or [],
+        "sales_series":   sales_s or [],
+        "profit_series":  profit_s or [],
+        "cfo_series":     cfo_s or [],
+        "cfi_series":     cfi_s or [],
     }
 
 
