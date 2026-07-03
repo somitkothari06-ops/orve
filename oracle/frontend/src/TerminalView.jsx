@@ -322,7 +322,7 @@ function StockHeader({ data, ticker, active, loading, error, alerts = [] }) {
             style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{data.ticker}</motion.span>}
           {!data && error && <span style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{ticker}</span>}
           {ticker && !["Watchlist","Portfolio"].includes(active) && <WatchlistStar ticker={ticker} size={15} />}
-          {ticker && !["Watchlist","Portfolio"].includes(active) && <AlertBell alerts={alerts} onClick={() => {}} />}
+          {ticker && !["Watchlist","Portfolio"].includes(active) && <AlertBell alerts={alerts} onClick={() => {}} scoreUnseen={scoreAlertUnseen} />}
         </h1>
       </div>
       <motion.div className="price-block"
@@ -356,6 +356,7 @@ export default function TerminalView() {
   const curStocks = useRef(0);
   const TRENDING = ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "WIPRO.NS", "ITC.NS", "SBIN.NS", "BHARTIARTL.NS", "ICICIBANK.NS", "TATAMOTORS.NS"];
   const [alerts, setAlerts] = useState([]);
+  const [scoreAlerts, setScoreAlerts] = useState([]);
 
   // Poll alerts globally (every 30s) so the bell badge + toast work on any tab
   useEffect(() => {
@@ -365,10 +366,19 @@ export default function TerminalView() {
         if (res.ok) setAlerts(await res.json());
       } catch { /* silent */ }
     }
+    async function pollScoreAlerts() {
+      try {
+        const res = await fetch((import.meta.env.VITE_API_BASE_URL ?? "/api") + "/intelligence/alerts");
+        if (res.ok) { const d = await res.json(); setScoreAlerts(d.alerts || []); }
+      } catch { /* silent */ }
+    }
     pollAlerts();
-    const id = setInterval(pollAlerts, 30_000);
+    pollScoreAlerts();
+    const id = setInterval(() => { pollAlerts(); pollScoreAlerts(); }, 30_000);
     return () => clearInterval(id);
   }, []);
+
+  const scoreAlertUnseen = scoreAlerts.filter(a => !a.seen).length;
 
   // Allow child components to switch tabs via custom event
   useEffect(() => {
@@ -654,7 +664,7 @@ export default function TerminalView() {
           )}
           {active === "Alerts" && (
             <PageTransition key="Alerts" mode="stack">
-              <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} />
+              <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} scoreAlerts={scoreAlerts} onNavigate={t => { loadTicker(t); setActive("Intelligence"); }} />
             </PageTransition>
           )}
           {active === "VEDA" && !loading && (

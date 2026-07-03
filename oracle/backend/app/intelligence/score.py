@@ -662,6 +662,291 @@ def _verdict(score: float, red_flags: list[str]) -> str:
     return "AVOID"
 
 
+# ─── Data confidence ─────────────────────────────────────────────────────────
+
+def _data_confidence(analysis: dict, fin: dict | None) -> dict | None:
+    """Assess how many of the tracked inputs are present for scoring. Returns
+    a dict with level, counts, and missing-list, or None on failure (frontend
+    hides the badge when absent)."""
+    try:
+        blended = analysis.get("blended") or {}
+        fund = analysis.get("fundamentals") or {}
+
+        checks = {
+            "Fair-value / upside": _safe(blended.get("upside_pct_base")) is not None,
+            "P/E ratio": _safe(fund.get("trailing_pe")) is not None,
+            "ROCE": (analysis.get("_screener_fundamentals_raw") or {}).get("roce_pct") is not None,
+            "ROE": _safe(fund.get("return_on_equity")) is not None,
+        }
+
+        # Multi-year financial series (need ≥3 years)
+        if fin:
+            sales = fin.get("sales_series") or []
+            profit = fin.get("profit_series") or []
+            cfo = fin.get("cfo_series") or []
+            checks["Multi-year revenue (≥3yr)"] = len([_safe(x) for x in sales if _safe(x) is not None]) >= 3
+            checks["Multi-year profit (≥3yr)"] = len([_safe(x) for x in profit if _safe(x) is not None]) >= 3
+            checks["Multi-year cash flow (≥3yr)"] = len([_safe(x) for x in cfo if _safe(x) is not None]) >= 3
+        else:
+            checks["Multi-year revenue (≥3yr)"] = False
+            checks["Multi-year profit (≥3yr)"] = False
+            checks["Multi-year cash flow (≥3yr)"] = False
+
+        # Promoter / pledge data
+        fr = analysis.get("_screener_fundamentals_raw") or {}
+        checks["Promoter / pledge data"] = fr.get("pledged_pct") is not None
+
+        # Sector peer context
+        sm = analysis.get("_sector_medians")
+        checks["Sector peers (≥3)"] = sm is not None and sm.get("n", 0) >= 3
+
+        # Operating-margin series for moat
+        if fin:
+            opm = fin.get("opm_series") or []
+            checks["Multi-year margins"] = len([_safe(x) for x in opm if _safe(x) is not None]) >= 4
+        else:
+            checks["Multi-year margins"] = False
+
+        inputs_total = len(checks)
+        inputs_used = sum(1 for v in checks.values() if v)
+        missing = [label for label, present in checks.items() if not present]
+
+        ratio = inputs_used / inputs_total if inputs_total else 0
+        if ratio >= 0.8:
+            level = "high"
+        elif ratio >= 0.5:
+            level = "medium"
+        else:
+            level = "low"
+
+        return {
+            "level": level,
+            "inputs_used": inputs_used,
+            "inputs_total": inputs_total,
+            "missing": missing,
+        }
+    except Exception:
+        return None
+
+
+# ─── Thesis drivers & invalidation triggers ──────────────────────────────────
+
+def _thesis_and_triggers(analysis: dict, fin: dict | None, pillars: dict, verdict: str) -> dict:
+    """Derive 2-4 drivers (why the thesis stands) and 2-4 triggers (what would
+    break it) from already-computed pillar signals and raw data. Never raises."""
+    try:
+        drivers: list[dict] = []
+        triggers: list[dict] = []
+
+        blended = analysis.get("blended") or {}
+        fund = analysis.get("fundamentals") or {}
+        fr = analysis.get("_screener_fundamentals_raw") or {}
+
+        upside = _safe(blended.get("upside_pct_base"))
+        roce = _safe(fr.get("roce_pct"))
+        roe = _safe(fund.get("return_on_equity"))
+        if roe is not None and abs(roe) < 5:
+            roe *= 100
+        de = _safe(fund.get("debt_to_equity"))
+        if de is not None and de > 5:
+            de /= 100
+        pledged = _safe(fr.get("pledged_pct"))
+        mos = _safe(blended.get("margin_of_safety_pct"))
+
+        # ── Gather signals from pillar results ──────────────────────────
+        pillar_signals: list[dict] = []
+        for p in (pillars or {}).values():
+            sigs = (p.get("signals") or []) if isinstance(p, dict) else []
+            for s in sigs:
+                if s.get("type") == "green":
+                    pillar_signals.append(s)
+
+        # ── Derive drivers from concrete anchors ────────────────────────
+
+        # ROCE driver
+        roce_driver = None
+        if roce is not None and roce >= 20:
+            roce_driver = {
+                "label": f"ROCE {roce:.0f}% signals a durable moat",
+                "metric": "ROCE", "current": f"{roce:.0f}%",
+            }
+
+        # ROE driver
+        roe_driver = None
+        if roe is not None and roe >= 18:
+            roe_driver = {
+                "label": f"ROE {roe:.0f}% — strong returns for shareholders",
+                "metric": "ROE", "current": f"{roe:.0f}%",
+            }
+
+        # Low leverage driver
+        de_driver = None
+        if de is not None and de <= 0.5:
+            de_driver = {
+                "label": f"Conservative balance sheet (D/E {de:.2f})",
+                "metric": "D/E", "current": f"{de:.2f}",
+            }
+
+        # Upside driver
+        upside_driver = None
+        if upside is not None and upside >= 25:
+            upside_driver = {
+                "label": f"+{upside:.0f}% upside to fair value — compelling entry",
+                "metric": "Upside", "current": f"+{upside:.0f}%",
+            }
+
+        # Margin of safety driver
+        mos_driver = None
+        if mos is not None and mos >= 40:
+            mos_driver = {
+                "label": f"{mos:.0f}% margin of safety — strong cushion",
+                "metric": "Margin of Safety", "current": f"{mos:.0f}%",
+            }
+
+        # CFO/PAT driver (earnings quality)
+        cfo_pat_driver = None
+        if fin:
+            cfo_s = fin.get("cfo_series") or []
+            profit_s = fin.get("profit_series") or []
+            c0 = _safe(cfo_s[0]) if cfo_s else None
+            p0 = _safe(profit_s[0]) if profit_s else None
+            if c0 is not None and p0 is not None and p0 > 0 and c0 / p0 >= 1.0:
+                ratio = c0 / p0
+                cfo_pat_driver = {
+                    "label": f"Cash earnings cover profit {ratio:.1f}× — clean accounts",
+                    "metric": "CFO/PAT", "current": f"{ratio:.1f}×",
+                }
+
+        # Revenue durability driver
+        rev_driver = None
+        if fin:
+            sales = [_safe(x) for x in (fin.get("sales_series") or []) if _safe(x) is not None]
+            if len(sales) >= 4:
+                declines = sum(1 for i in range(len(sales) - 1) if sales[i] < sales[i + 1])
+                if declines == 0:
+                    rev_driver = {
+                        "label": f"Revenue grew every year for {len(sales) - 1} years",
+                        "metric": "Revenue Durability", "current": "Never declined",
+                    }
+
+        # OPM stability driver
+        opm_driver = None
+        if fin:
+            opm_series = [_safe(x) for x in (fin.get("opm_series") or []) if _safe(x) is not None]
+            if len(opm_series) >= 4:
+                m = _mean(opm_series)
+                sd = _stdev(opm_series)
+                if m is not None and sd is not None and m > 0:
+                    cv = sd / abs(m)
+                    if cv <= 0.15 and m >= 15:
+                        opm_driver = {
+                            "label": f"Operating margin steady near {m:.0f}% — pricing power",
+                            "metric": "OPM Stability", "current": f"{m:.0f}% ± {cv*100:.0f}% CV",
+                        }
+
+        # Assemble drivers — pick strongest from concrete anchors + pillar top signals
+        candidate_drivers = [
+            d for d in [roce_driver, roe_driver, de_driver, upside_driver,
+                        mos_driver, cfo_pat_driver, rev_driver, opm_driver]
+            if d is not None
+        ]
+        # Add top green signals from pillars that scored ≥75 but aren't already covered
+        used_metrics = {d["metric"] for d in candidate_drivers}
+        for s in pillar_signals:
+            if len(drivers) >= 4:
+                break
+            # Extract a metric hint from the label
+            metric_hint = s.get("label", "").split("—")[0].split("–")[0].strip()
+            if metric_hint not in used_metrics:
+                candidate_drivers.append({
+                    "label": s.get("label", ""),
+                    "metric": metric_hint[:30],
+                    "current": "",
+                })
+                used_metrics.add(metric_hint)
+
+        drivers = candidate_drivers[:4]
+
+        # ── Derive triggers from drivers + universal guards ─────────────
+        used_metric_triggers = set()
+
+        if roce_driver and roce is not None:
+            threshold = max(15, round(roce * 0.65))
+            triggers.append({
+                "label": f"ROCE falls below {threshold}%",
+                "watch": "ROCE", "threshold": f"< {threshold}%", "severity": "high",
+            })
+            used_metric_triggers.add("ROCE")
+
+        if de_driver and de is not None:
+            triggers.append({
+                "label": "D/E rises above 1.0 (leverage re-levers)",
+                "watch": "D/E", "threshold": "> 1.0", "severity": "high",
+            })
+            used_metric_triggers.add("D/E")
+
+        if upside_driver and upside is not None:
+            triggers.append({
+                "label": "Price rises to within 10% of fair value (thesis becomes fully priced-in)",
+                "watch": "Upside", "threshold": "< 10% upside", "severity": "medium",
+            })
+            used_metric_triggers.add("Upside")
+
+        if cfo_pat_driver:
+            triggers.append({
+                "label": "CFO/PAT drops below 0.7 (earnings stop converting to cash)",
+                "watch": "CFO/PAT", "threshold": "< 0.7", "severity": "medium",
+            })
+            used_metric_triggers.add("CFO/PAT")
+
+        # Universal governance trigger: promoter pledge
+        if pledged is not None:
+            pledge_threshold = max(5, round(pledged + 5))
+            triggers.append({
+                "label": f"Promoter pledge rises above {pledge_threshold}%",
+                "watch": "Pledge", "threshold": f"> {pledge_threshold}%", "severity": "high",
+            })
+        else:
+            triggers.append({
+                "label": "Promoter pledge crosses 5% (governance risk)",
+                "watch": "Pledge", "threshold": "> 5%", "severity": "high",
+            })
+
+        # Universal trigger: revenue decline
+        if fin:
+            sales = [_safe(x) for x in (fin.get("sales_series") or []) if _safe(x) is not None]
+            if len(sales) >= 2:
+                triggers.append({
+                    "label": "Two consecutive years of revenue decline",
+                    "watch": "Revenue", "threshold": "YoY decline 2yr", "severity": "high",
+                })
+
+        # Summary sentence
+        summary_parts = []
+        for d in drivers[:2]:
+            summary_parts.append(d["label"].split("—")[0].strip().rstrip(" ,"))
+        summary = "; ".join(summary_parts) if summary_parts else ""
+        if summary:
+            summary = summary[0].upper() + summary[1:] + "."
+        if summary and verdict:
+            if verdict == "BUY":
+                summary += f" Thesis rests on these strengths."
+            elif verdict == "WATCH":
+                summary += f" Monitor triggers for deterioration."
+            else:
+                summary += f" Risks dominate the thesis."
+        if not summary:
+            summary = ""
+
+        return {
+            "summary": summary,
+            "drivers": drivers,
+            "triggers": triggers,
+        }
+    except Exception:
+        return {"summary": "", "drivers": [], "triggers": []}
+
+
 # ─── Public API ──────────────────────────────────────────────────────────────
 
 def _get_sector_medians(sector: str | None) -> dict | None:
@@ -774,6 +1059,14 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
     health = _financial_health_check(analysis, fin)
     red_flags, green_flags = _extract_flags(analysis, fin, {})
     verdict = _verdict(orve_score, red_flags)
+    data_confidence = _data_confidence(analysis, fin)
+    thesis = _thesis_and_triggers(analysis, fin, {
+        "value":   {"score": v_score, "signals": v_signals},
+        "quality": {"score": q_score, "signals": q_signals},
+        "moat":    {"score": m_score, "signals": m_signals},
+        "safety":  {"score": s_score, "signals": s_signals},
+        "growth":  {"score": g_score, "signals": g_signals},
+    }, verdict)
 
     return {
         "orve_score": orve_score,
@@ -789,4 +1082,6 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
         "red_flags": red_flags,
         "green_flags": green_flags,
         "sector_context": sector_medians,  # None until VEDA universe is run
+        "data_confidence": data_confidence,
+        "thesis": thesis,
     }

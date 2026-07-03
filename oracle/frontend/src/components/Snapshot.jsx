@@ -2,6 +2,7 @@ import { useRef, useState, useMemo, useEffect } from "react";
 import { Brain, Sparkles, ChevronRight, Activity, Shield, DollarSign, Zap } from "lucide-react";
 import { getNarrative, vedaListCatalysts, getShareholding, getQuote } from "../api";
 import { fmtNum, fmtPct, fmtCrore } from "../format";
+import { ConfidenceBadge } from "./Intelligence";
 import { renderMarkdownBlocks, GuardBadge } from "./ui";
 import { motion, useScroll, useTransform, useSpring } from "./motion";
 import { TiltCard, Float, EASE, SPRING } from "../design-system";
@@ -497,6 +498,7 @@ export default function Snapshot({ data, onSeeDetails }) {
             <span style={{ padding: "2px 9px", borderRadius: 999, background: `${scoreColor}22`,
               border: `1px solid ${scoreColor}55`, color: scoreColor, fontSize: 11, fontWeight: 700,
               letterSpacing: "0.1em" }}>{verdict}</span>
+            <ConfidenceBadge confidence={data.intelligence?.data_confidence} />
             <span style={{ color: "var(--ink-4)", fontSize: 11.5 }}>
               {verdict === "BUY" ? "Fundamentals and value align — worth a closer look."
                : verdict === "WATCH" ? "Mixed signals — some strengths, check the Intelligence tab."

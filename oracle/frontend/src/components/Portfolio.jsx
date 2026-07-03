@@ -125,6 +125,7 @@ export default function Portfolio({ onNavigate }) {
   const [holdings, setHoldings] = useState(getPortfolio);
   const [quotes, setQuotes] = useState({});
   const [loading, setLoading] = useState(false);
+  const [vedaIntel, setVedaIntel] = useState(null);
 
   const fetchQuotes = useCallback(async (list) => {
     if (list.length === 0) return;
@@ -141,6 +142,16 @@ export default function Portfolio({ onNavigate }) {
   }, []);
 
   useEffect(() => { fetchQuotes(holdings); }, [holdings, fetchQuotes]);
+
+  // Fetch portfolio intelligence from VEDA backend (separate from local portfolio)
+  useEffect(() => {
+    let alive = true;
+    fetch(`${API_BASE}/veda/portfolio`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d?.intelligence) setVedaIntel(d.intelligence); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   function addHolding(h) {
     const next = [...holdings, { ...h, id: Date.now() }];
@@ -206,6 +217,105 @@ export default function Portfolio({ onNavigate }) {
           </motion.div>
         ))}
       </div>
+
+      {/* Portfolio Intelligence */}
+      {vedaIntel && (
+        <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }}
+          className="glass-panel" style={{ padding: 16 }}>
+          <div className="eyebrow" style={{ marginBottom: 12 }}>Portfolio Intelligence</div>
+
+          {/* Headline: weighted score + verdict mix */}
+          <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 14, flexWrap: "wrap" }}>
+            {vedaIntel.weighted_orve_score != null && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: 10, color: "var(--ink-4)", letterSpacing: "0.06em" }}>WEIGHTED ORVE</span>
+                <span className="mono" style={{
+                  fontSize: 16, fontWeight: 700,
+                  color: vedaIntel.weighted_orve_score >= 70 ? "var(--up)" : vedaIntel.weighted_orve_score >= 50 ? "var(--warn)" : "var(--down)",
+                }}>
+                  {Math.round(vedaIntel.weighted_orve_score)}
+                </span>
+              </div>
+            )}
+            {vedaIntel.verdict_mix && (
+              <div style={{ display: "flex", gap: 8 }}>
+                {Object.entries(vedaIntel.verdict_mix).map(([v, n]) => n > 0 && (
+                  <span key={v} style={{
+                    fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 4,
+                    background: v === "BUY" ? "rgba(71,226,102,0.10)" : v === "WATCH" ? "rgba(229,192,123,0.10)" : "rgba(255,180,171,0.10)",
+                    border: `1px solid ${v === "BUY" ? "rgba(71,226,102,0.25)" : v === "WATCH" ? "rgba(229,192,123,0.25)" : "rgba(255,180,171,0.25)"}`,
+                    color: v === "BUY" ? "var(--up)" : v === "WATCH" ? "var(--warn)" : "var(--down)",
+                  }}>
+                    {n} {v}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Concentration warnings */}
+          {vedaIntel.concentration?.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>Concentration</div>
+              {vedaIntel.concentration.map((c, i) => (
+                <div key={i} style={{ fontSize: 12, color: "var(--down)", padding: "4px 0", display: "flex", gap: 6 }}>
+                  <span>⚠</span>
+                  <span>{c.weight_pct}% in {c.company_name || c.ticker}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Sector concentration */}
+          {vedaIntel.sector_concentration?.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>Sector Exposure</div>
+              {vedaIntel.sector_concentration.map((sc, i) => (
+                <div key={i} style={{ fontSize: 12, color: "var(--warn)", padding: "4px 0", display: "flex", gap: 6 }}>
+                  <span>⚠</span>
+                  <span>{sc.weight_pct}% in {sc.sector}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Weak links */}
+          {vedaIntel.weak_links?.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>Weak Links</div>
+              {vedaIntel.weak_links.map((w, i) => (
+                <div key={i} style={{ fontSize: 12, color: "var(--ink-3)", padding: "5px 0", borderBottom: i < vedaIntel.weak_links.length - 1 ? "1px solid var(--line)" : "none",
+                  display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}
+                  onClick={() => onNavigate?.(w.ticker)}>
+                  <span className="mono" style={{ fontWeight: 600, color: w.verdict === "AVOID" ? "var(--down)" : "var(--warn)" }}>
+                    {w.ticker.replace(".NS","")}
+                  </span>
+                  <span style={{ fontSize: 10, color: "var(--ink-4)" }}>· {Math.round(w.orve_score)}</span>
+                  <span style={{
+                    fontSize: 9, padding: "1px 5px", borderRadius: 3, fontWeight: 600,
+                    background: w.verdict === "AVOID" ? "rgba(255,180,171,0.12)" : "rgba(229,192,123,0.12)",
+                    color: w.verdict === "AVOID" ? "var(--down)" : "var(--warn)",
+                  }}>{w.verdict}</span>
+                  <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: "auto" }}>{w.weight_pct}%</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Aggregate risk flags */}
+          {vedaIntel.aggregate_risk_flags?.length > 0 && (
+            <div>
+              <div style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>Risk Flags</div>
+              {vedaIntel.aggregate_risk_flags.map((rf, i) => (
+                <div key={i} style={{ fontSize: 11.5, color: "var(--ink-3)", padding: "3px 0", display: "flex", gap: 6 }}>
+                  <span style={{ color: "var(--down)" }}>·</span>
+                  <span>{rf}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      )}
 
       {/* Allocation donut */}
       {allocationSlices.length > 0 && (

@@ -51,6 +51,16 @@ export async function getTrackRecord() {
     const { data } = await client.get("/intelligence/track-record");
     return data;
 }
+export async function getScoreAlerts() {
+    const { data } = await client.get("/intelligence/alerts");
+    return data.alerts;
+}
+export async function markScoreAlertSeen(id) {
+    await client.post(`/intelligence/alerts/${id}/seen`);
+}
+export async function deleteScoreAlert(id) {
+    await client.delete(`/intelligence/alerts/${id}`);
+}
 export async function getSettings(ticker) {
     const { data } = await client.get(`/settings/${ticker}`);
     return data;

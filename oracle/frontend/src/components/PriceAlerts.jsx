@@ -74,16 +74,18 @@ export function AlertToast({ alerts, onDismiss }) {
 }
 
 // ── Bell icon with badge (for nav/header) ─────────────────────────────────────
-export function AlertBell({ alerts, onClick }) {
-  const unseen = alerts.filter(a => a.triggered_at && !a.seen).length;
+export function AlertBell({ alerts, onClick, scoreUnseen = 0 }) {
+  const priceUnseen = alerts.filter(a => a.triggered_at && !a.seen).length;
+  const totalUnseen = priceUnseen + scoreUnseen;
+  const color = totalUnseen > 0 ? "#f6ad55" : "var(--ink-4)";
   return (
     <button
       onClick={onClick}
-      title="Price alerts"
+      title={`${priceUnseen} price alert${priceUnseen !== 1 ? "s" : ""}${scoreUnseen ? `, ${scoreUnseen} score alert${scoreUnseen !== 1 ? "s" : ""}` : ""}`}
       style={{ position: "relative", background: "none", border: "none", cursor: "pointer", color: "var(--ink-4)", padding: 4, display: "flex", alignItems: "center" }}
     >
-      <Bell size={16} style={{ color: unseen > 0 ? "#f6ad55" : "var(--ink-4)" }} />
-      {unseen > 0 && (
+      <Bell size={16} style={{ color }} />
+      {totalUnseen > 0 && (
         <span style={{
           position: "absolute", top: -1, right: -1,
           background: "#f6ad55", color: "#000",
@@ -91,7 +93,7 @@ export function AlertBell({ alerts, onClick }) {
           borderRadius: "50%", width: 14, height: 14,
           display: "flex", alignItems: "center", justifyContent: "center",
         }}>
-          {unseen > 9 ? "9+" : unseen}
+          {totalUnseen > 9 ? "9+" : totalUnseen}
         </span>
       )}
     </button>
@@ -262,8 +264,63 @@ function AlertRow({ alert, onDelete, onSeen }) {
   );
 }
 
+// ── Score alert row ───────────────────────────────────────────────────────────
+function ScoreAlertRow({ alert, onNavigate }) {
+  const isFlip = alert.kind === "verdict_flip";
+  const direction = alert.new_score != null && alert.old_score != null
+    ? (alert.new_score >= alert.old_score ? "up" : "down")
+    : "neutral";
+  const chipColor = isFlip
+    ? (alert.new_verdict === "BUY" ? "var(--up)" : alert.new_verdict === "WATCH" ? "var(--warn)" : "var(--down)")
+    : direction === "up" ? "var(--up)" : "var(--down)";
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, x: -20 }}
+      style={{
+        padding: "10px 14px",
+        background: !alert.seen ? "rgba(154,230,180,0.06)" : "var(--panel-2)",
+        border: `1px solid ${!alert.seen ? "rgba(154,230,180,0.25)" : "var(--line)"}`,
+        borderRadius: "var(--radius)",
+        display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer",
+      }}
+      onClick={() => onNavigate?.(alert.ticker)}
+    >
+      <Brain size={14} style={{ color: chipColor, flexShrink: 0, marginTop: 1 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 2, flexWrap: "wrap" }}>
+          <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: 12, color: "var(--ink)" }}>
+            {alert.ticker?.replace(".NS","")}
+          </span>
+          {isFlip && alert.old_verdict && alert.new_verdict && (
+            <span style={{
+              fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 3,
+              background: `${chipColor}18`, color: chipColor, border: `1px solid ${chipColor}30`,
+            }}>
+              {alert.old_verdict} → {alert.new_verdict}
+            </span>
+          )}
+          {!isFlip && alert.old_score != null && alert.new_score != null && (
+            <span className="mono" style={{
+              fontSize: 10, fontWeight: 700,
+              color: direction === "up" ? "var(--up)" : "var(--down)",
+            }}>
+              {Math.round(alert.old_score)} → {Math.round(alert.new_score)}
+            </span>
+          )}
+        </div>
+        <div style={{ fontSize: 11, color: "var(--ink-3)", lineHeight: 1.4 }}>{alert.detail}</div>
+        <div style={{ fontSize: 10, color: "var(--ink-4)", marginTop: 2 }}>
+          {new Date(alert.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 // ── Main component ────────────────────────────────────────────────────────────
-export default function PriceAlerts({ currentTicker, onAlertsChange }) {
+export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts = [], onNavigate }) {
   const [alerts, setAlerts] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -395,6 +452,25 @@ export default function PriceAlerts({ currentTicker, onAlertsChange }) {
             <AnimatePresence>
               {pending.map(a => (
                 <AlertRow key={a.id} alert={a} onDelete={handleDelete} onSeen={handleSeen} />
+              ))}
+            </AnimatePresence>
+          </div>
+        </div>
+      )}
+
+      {/* ORVE score alerts */}
+      {scoreAlerts.length > 0 && (
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+            <Brain size={13} style={{ color: "var(--ink-3)" }} />
+            <span style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
+              Score Changes · {scoreAlerts.length}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <AnimatePresence>
+              {scoreAlerts.map(a => (
+                <ScoreAlertRow key={a.id} alert={a} onNavigate={onNavigate} />
               ))}
             </AnimatePresence>
           </div>

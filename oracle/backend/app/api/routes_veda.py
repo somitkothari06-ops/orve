@@ -406,6 +406,98 @@ def portfolio_summary(run_id: str = Query(None)):
             })
 
         top_holdings = sorted(result_holdings, key=lambda x: x.get("current_value", 0) or 0, reverse=True)[:5]
+
+        # ── Portfolio intelligence — ORVE scores, concentration, weak links ──
+        intel_block = None
+        try:
+            score_vals: list[tuple[float, float, str, str, str, str]] = []  # (score, value_weight, ticker, verdict, sector, company_name)
+            for h in holdings:
+                r = rankings.get(h.ticker)
+                if r is None or r.is_error or not r.raw_analysis:
+                    continue
+                ra = r.raw_analysis
+                intel = ra.get("intelligence") or {}
+                score = intel.get("orve_score")
+                if score is None:
+                    continue
+                company_name = ra.get("company_name") or h.ticker
+                verdict = intel.get("verdict") or "WATCH"
+                sec = r.sector or "Unknown"
+                value = (r.current_price * h.shares) if r.current_price and h.shares else 0
+                score_vals.append((score, value, h.ticker, verdict, sec, company_name))
+
+            if score_vals:
+                total_val = max(sum(v for _, v, *__ in score_vals), 1)
+                weighted_score = sum(s * (v / total_val) for s, v, *__ in score_vals)
+
+                verdict_mix = {"BUY": 0, "WATCH": 0, "AVOID": 0}
+                for _, _, _, vd, *_ in score_vals:
+                    if vd in verdict_mix:
+                        verdict_mix[vd] += 1
+
+                # Concentration: holdings > 25% of portfolio
+                concentration = []
+                for s, v, tk, vd, sc, cn in score_vals:
+                    wp = v / total_val * 100
+                    if wp > 25:
+                        concentration.append({"ticker": tk, "weight_pct": round(wp, 1), "company_name": cn})
+
+                # Sector concentration: sectors > 35%
+                sector_value: dict[str, float] = {}
+                sector_tickers: dict[str, list[str]] = {}
+                for s, v, tk, vd, sc, cn in score_vals:
+                    sector_value[sc] = sector_value.get(sc, 0) + v
+                    sector_tickers.setdefault(sc, []).append(tk)
+                sector_concentration = []
+                for sec_name, sec_val in sector_value.items():
+                    sec_wp = sec_val / total_val * 100
+                    if sec_wp > 35:
+                        sector_concentration.append({
+                            "sector": sec_name, "weight_pct": round(sec_wp, 1),
+                            "tickers": sector_tickers.get(sec_name, []),
+                        })
+
+                # Weak links: AVOID or score < 50
+                weak_links = []
+                for s, v, tk, vd, sc, cn in score_vals:
+                    if vd == "AVOID" or s < 50:
+                        intel = (rankings.get(tk).raw_analysis.get("intelligence") or {}) if rankings.get(tk) else {}
+                        reds = intel.get("red_flags") or []
+                        top_flag = reds[0] if reds else ("Score below 50 — review fundamentals" if s < 50 else "AVOID verdict")
+                        wp = v / total_val * 100 if total_val else 0
+                        weak_links.append({
+                            "ticker": tk, "company_name": cn, "orve_score": round(s, 1),
+                            "verdict": vd, "weight_pct": round(wp, 1), "top_red_flag": top_flag,
+                        })
+                weak_links.sort(key=lambda x: x["orve_score"])
+
+                # Aggregate risk flags
+                risk_flags = []
+                for c in concentration:
+                    risk_flags.append(f"{c['weight_pct']:.0f}% of portfolio in {c['ticker']} — concentration risk")
+                for sc in sector_concentration:
+                    risk_flags.append(f"{sc['weight_pct']:.0f}% in {sc['sector']} — sector concentration risk")
+                pledge_count = 0
+                for h in holdings:
+                    r = rankings.get(h.ticker)
+                    if r and r.raw_analysis:
+                        fr = r.raw_analysis.get("_screener_fundamentals_raw") or {}
+                        if fr.get("pledged_pct") and float(fr["pledged_pct"]) > 15:
+                            pledge_count += 1
+                if pledge_count:
+                    risk_flags.append(f"{pledge_count} holding{'s' if pledge_count > 1 else ''} with promoter pledge > 15%")
+
+                intel_block = {
+                    "weighted_orve_score": round(weighted_score, 1),
+                    "verdict_mix": verdict_mix,
+                    "concentration": concentration,
+                    "sector_concentration": sector_concentration,
+                    "weak_links": weak_links,
+                    "aggregate_risk_flags": risk_flags,
+                }
+        except Exception:
+            intel_block = None
+
         return {
             "holdings": result_holdings,
             "top_holdings": top_holdings,
@@ -414,6 +506,7 @@ def portfolio_summary(run_id: str = Query(None)):
             "unrealised_pnl": total_value - total_cost if total_value and total_cost else 0,
             "sector_exposure": {k: {"value": v, "pct": (v / total_value * 100) if total_value else 0}
                                 for k, v in sector_exposure.items()},
+            "intelligence": intel_block,
         }
     finally:
         session.close()

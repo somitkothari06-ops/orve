@@ -53,7 +53,7 @@ router = APIRouter()
 from app.api.cache import cache, TTL_ANALYZE, TTL_PEERS, TTL_EARNINGS, TTL_MACRO, TTL_BIZ, TTL_HOLDING, TTL_QUOTE, TTL_BULK, TTL_OPTIONS
 from app.data.bulk_deals import get_bulk_deals
 from app.data.options import get_options_chain
-from app.db.models import PriceAlert
+from app.db.models import OrveScoreAlert, PriceAlert
 
 
 def _raise_for_yf(exc: Exception) -> None:
@@ -981,3 +981,64 @@ def macro_narrative(request: dict):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except Exception as exc:
         _raise_for_yf(exc)
+
+
+# ─── ORVE Score Change Alerts ────────────────────────────────────────────
+
+
+@router.get("/intelligence/alerts")
+def list_intelligence_alerts():
+    session = get_session()
+    try:
+        alerts = (
+            session.query(OrveScoreAlert)
+            .order_by(OrveScoreAlert.created_at.desc())
+            .limit(50)
+            .all()
+        )
+        return {
+            "alerts": [
+                {
+                    "id": a.id,
+                    "ticker": a.ticker,
+                    "company_name": a.company_name,
+                    "kind": a.kind,
+                    "old_score": a.old_score,
+                    "new_score": a.new_score,
+                    "old_verdict": a.old_verdict,
+                    "new_verdict": a.new_verdict,
+                    "detail": a.detail,
+                    "created_at": a.created_at.isoformat(),
+                    "seen": a.seen,
+                }
+                for a in alerts
+            ]
+        }
+    finally:
+        session.close()
+
+
+@router.post("/intelligence/alerts/{alert_id}/seen")
+def mark_intelligence_alert_seen(alert_id: int):
+    session = get_session()
+    try:
+        a = session.get(OrveScoreAlert, alert_id)
+        if a:
+            a.seen = True
+            session.commit()
+        return {"status": "ok"}
+    finally:
+        session.close()
+
+
+@router.delete("/intelligence/alerts/{alert_id}")
+def delete_intelligence_alert(alert_id: int):
+    session = get_session()
+    try:
+        a = session.get(OrveScoreAlert, alert_id)
+        if a:
+            session.delete(a)
+            session.commit()
+        return {"status": "deleted"}
+    finally:
+        session.close()

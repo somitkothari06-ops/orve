@@ -119,6 +119,102 @@ function FlagRow({ text, type }) {
 
 const VERDICT_COLOR = { BUY: "var(--up)", WATCH: "var(--warn)", AVOID: "var(--down)" };
 
+// ─── Thesis Drivers & Triggers ──────────────────────────────────────────────
+
+function ThesisBlock({ thesis }) {
+  if (!thesis || (!thesis.drivers?.length && !thesis.triggers?.length)) return null;
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.18 }}>
+      <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 12 }}>INVESTMENT THESIS</div>
+        {thesis.summary && (
+          <div style={{ fontSize: 12, color: "var(--ink-3)", fontStyle: "italic", marginBottom: 14, lineHeight: 1.6 }}>
+            {thesis.summary}
+          </div>
+        )}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+          {/* Drivers */}
+          <div>
+            <div style={{ fontSize: 10, color: "var(--up)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
+              What this rests on
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {thesis.drivers?.map((d, i) => (
+                <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12, color: "var(--ink-3)" }}>
+                  <span style={{ color: "var(--up)", flexShrink: 0, marginTop: 1 }}>✓</span>
+                  <span>{d.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          {/* Triggers */}
+          <div>
+            <div style={{ fontSize: 10, color: "var(--down)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
+              What would change the thesis
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {thesis.triggers?.map((t, i) => {
+                const trigColor = t.severity === "high" ? "var(--down)" : t.severity === "medium" ? "var(--warn)" : "var(--ink-3)";
+                return (
+                  <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12, color: "var(--ink-3)" }}>
+                    <span style={{ color: trigColor, flexShrink: 0, marginTop: 1 }}>△</span>
+                    <span>{t.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+// ─── Data-Confidence Badge ───────────────────────────────────────────────────
+
+export function ConfidenceBadge({ confidence }) {
+  if (!confidence || !confidence.level) return null;
+  const color =
+    confidence.level === "high" ? "var(--up)" :
+    confidence.level === "medium" ? "var(--warn)" :
+    "var(--down)";
+  const dotColor = color;
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div style={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--ink-4)", cursor: "default" }}>
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: dotColor, flexShrink: 0, display: "inline-block" }} />
+      <span style={{ color, fontWeight: 600, textTransform: "capitalize" }}>{confidence.level}</span>
+      <span>confidence</span>
+      <span style={{ color: "var(--ink-4)" }}>·</span>
+      <span>{confidence.inputs_used}/{confidence.inputs_total} inputs</span>
+      {confidence.missing?.length > 0 && (
+        <span
+          onClick={() => setExpanded(e => !e)}
+          style={{ marginLeft: 2, color: "var(--ink-4)", cursor: "pointer", fontSize: 10, opacity: 0.7 }}
+          title="What's missing"
+        >
+          ⓘ
+        </span>
+      )}
+      {expanded && confidence.missing?.length > 0 && (
+        <div style={{
+          position: "absolute", top: "100%", left: 0, zIndex: 20, marginTop: 6,
+          background: "var(--bg-elev)", border: "1px solid var(--line-strong)",
+          borderRadius: 6, padding: "8px 12px", minWidth: 200, boxShadow: "0 4px 16px rgba(0,0,0,0.35)",
+        }}>
+          <div style={{ fontSize: 10, color: "var(--ink-4)", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+            Scored without:
+          </div>
+          {confidence.missing.map((m, i) => (
+            <div key={i} style={{ fontSize: 11, color: "var(--ink-3)", padding: "2px 0" }}>· {m}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Score Trajectory Sparkline ──────────────────────────────────────────────
 
 function ScoreSparkline({ points }) {
@@ -311,7 +407,10 @@ export default function Intelligence({ data, ticker }) {
           <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
             <ScoreRing score={intel.orve_score} />
             <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 4 }}>ORVE SCORE</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>ORVE SCORE</div>
+                <ConfidenceBadge confidence={intel.data_confidence} />
+              </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
                 <span
                   className="mono"
@@ -365,6 +464,9 @@ export default function Intelligence({ data, ticker }) {
           );
         })}
       </div>
+
+      {/* ── Thesis drivers & triggers ─────────────────────────────── */}
+      <ThesisBlock thesis={intel.thesis} />
 
       {/* ── Red / Green flags ─────────────────────────────────────── */}
       {(redFlags.length > 0 || greenFlags.length > 0) && (

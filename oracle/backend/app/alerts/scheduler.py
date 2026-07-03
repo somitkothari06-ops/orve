@@ -79,6 +79,19 @@ def _check_alerts() -> None:
         session.close()
 
 
+def _check_score_alerts() -> None:
+    session = get_session()
+    try:
+        from app.intelligence.tracking import detect_score_changes
+        n = detect_score_changes(session)
+        if n:
+            logger.info("ORVE score alerts created: %d", n)
+    except Exception as exc:
+        logger.warning("Score alert check error: %s", exc)
+    finally:
+        session.close()
+
+
 def _generate_and_store_report(report_type: str) -> None:
     """Generate an EOD/EOW/Macro report and store it in VedaStoredReport."""
     session = get_session()
@@ -144,6 +157,8 @@ def start_scheduler() -> None:
             pass
     _scheduler = BackgroundScheduler(daemon=True)
     _scheduler.add_job(_check_alerts, "interval", seconds=60, id="price_alerts", max_instances=1)
+    _scheduler.add_job(_check_score_alerts, "interval", minutes=30,
+                       id="orve_score_alerts", max_instances=1)
     # EOD at 4pm IST = 10:30 UTC
     _scheduler.add_job(_generate_and_store_report, "cron", hour=10, minute=30, args=("eod",),
                        id="eod_report", max_instances=1)

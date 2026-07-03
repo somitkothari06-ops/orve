@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime, timezone
 
-from app.db.models import OrveScoreSnapshot
+from app.db.models import OrveScoreAlert, OrveScoreSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -173,3 +173,128 @@ def compute_track_record(session, max_price_fetches: int = 40) -> dict:
             "treat the numbers as accumulating evidence, not proof."
         ),
     }
+
+
+def _biggest_pillar_mover(old_pillars: dict | None, new_pillars: dict | None) -> str:
+    """Return the pillar name with the largest absolute score drop."""
+    if not old_pillars or not new_pillars:
+        return ""
+    best_drop = 0
+    best_name = ""
+    for name in set(old_pillars) | set(new_pillars):
+        old_v = old_pillars.get(name)
+        new_v = new_pillars.get(name)
+        if old_v is not None and new_v is not None:
+            drop = old_v - new_v
+            if drop > best_drop:
+                best_drop = drop
+                best_name = name
+    return best_name
+
+
+def detect_score_changes(session) -> int:
+    """Compare the two most-recent OrveScoreSnapshot rows per ticker and create
+    OrveScoreAlert rows for verdict flips and material score moves.
+    Returns the number of alerts created. Never raises."""
+    created = 0
+    try:
+        from sqlalchemy import func
+
+        # Get distinct tickers that have at least 2 snapshots
+        tickers = (
+            session.query(OrveScoreSnapshot.ticker)
+            .group_by(OrveScoreSnapshot.ticker)
+            .having(func.count(OrveScoreSnapshot.id) >= 2)
+            .all()
+        )
+
+        for (ticker,) in tickers:
+            # Load the two most-recent snapshots
+            snaps = (
+                session.query(OrveScoreSnapshot)
+                .filter_by(ticker=ticker)
+                .order_by(OrveScoreSnapshot.snapshot_date.desc())
+                .limit(2)
+                .all()
+            )
+            if len(snaps) < 2:
+                continue
+
+            old, new = snaps[1], snaps[0]  # old = earlier, new = later
+
+            # Skip if same day (no real change yet)
+            if old.snapshot_date == new.snapshot_date:
+                continue
+
+            # Determine the biggest pillar mover
+            mover = _biggest_pillar_mover(old.pillars, new.pillars)
+
+            # Check for verdict flip
+            if old.verdict and new.verdict and old.verdict != new.verdict:
+                # Idempotency: skip if unseen alert exists for same ticker/kind/new_verdict
+                existing = (
+                    session.query(OrveScoreAlert)
+                    .filter_by(ticker=ticker, kind="verdict_flip", new_verdict=new.verdict, seen=False)
+                    .first()
+                )
+                if existing:
+                    continue
+
+                detail = f"{new.company_name or ticker} moved from {old.verdict} to {new.verdict}"
+                if mover:
+                    detail += f" — {mover.capitalize()} pillar dropped {abs(old.pillars.get(mover, 0) - new.pillars.get(mover, 0)):.0f} pts"
+
+                session.add(OrveScoreAlert(
+                    ticker=ticker,
+                    company_name=new.company_name,
+                    kind="verdict_flip",
+                    old_score=old.orve_score,
+                    new_score=new.orve_score,
+                    old_verdict=old.verdict,
+                    new_verdict=new.verdict,
+                    detail=detail,
+                ))
+                created += 1
+                continue
+
+            # Score move (only if no verdict flip)
+            if old.orve_score is not None and new.orve_score is not None:
+                score_diff = abs(new.orve_score - old.orve_score)
+                if score_diff >= 8:
+                    # Idempotency
+                    existing = (
+                        session.query(OrveScoreAlert)
+                        .filter_by(ticker=ticker, kind="score_move", new_score=new.orve_score, seen=False)
+                        .first()
+                    )
+                    if existing:
+                        continue
+
+                    direction = "improved" if new.orve_score > old.orve_score else "declined"
+                    detail = f"{new.company_name or ticker} ORVE score {direction} from {old.orve_score:.0f} to {new.orve_score:.0f} ({score_diff:.0f} pts)"
+                    if mover:
+                        detail += f" — {mover.capitalize()} pillar moved most"
+
+                    session.add(OrveScoreAlert(
+                        ticker=ticker,
+                        company_name=new.company_name,
+                        kind="score_move",
+                        old_score=old.orve_score,
+                        new_score=new.orve_score,
+                        old_verdict=old.verdict,
+                        new_verdict=new.verdict,
+                        detail=detail,
+                    ))
+                    created += 1
+
+        if created:
+            session.commit()
+            logger.info("Created %d ORVE score change alerts", created)
+    except Exception as exc:
+        logger.warning("detect_score_changes error: %s", exc)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+
+    return created
