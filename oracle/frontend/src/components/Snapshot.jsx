@@ -533,10 +533,17 @@ export default function Snapshot({ data, onSeeDetails }) {
           transition={{ delay: 0.4 }}
           style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <span className="eyebrow">VEDA Score</span>
-          <motion.span className="mono" style={{ fontSize: 18, color: isUp ? "var(--up)" : "var(--down)", fontWeight: 600 }}
-            initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: 0.5, ...SPRING.kinetic }}>
-            {isUp ? "BUY" : "HOLD"}
-          </motion.span>
+          {(() => {
+            const v = data.intelligence?.verdict;
+            const vColor = v === "BUY" ? "var(--up)" : v === "AVOID" ? "var(--down)" : "var(--ink-3)";
+            const vLabel = v === "BUY" ? "BUY" : v === "AVOID" ? "AVOID" : "WATCH";
+            return (
+              <motion.span className="mono" style={{ fontSize: 18, color: vColor, fontWeight: 600 }}
+                initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: 0.5, ...SPRING.kinetic }}>
+                {vLabel}
+              </motion.span>
+            );
+          })()}
         </motion.div>
       </TiltCard>
 
