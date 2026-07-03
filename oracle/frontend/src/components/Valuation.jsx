@@ -450,6 +450,22 @@ export default function Valuation({ ticker }) {
           </motion.div>
         )}
 
+        {/* Placeholder-assumptions notice — the EV/EBITDA method is running on
+            sector-seeded estimates, not a view the user entered. */}
+        {wb.assumptions_placeholder && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+            style={{ display: "flex", alignItems: "center", gap: 8, padding: "9px 14px",
+              background: "rgba(246,173,85,0.08)", border: "1px solid rgba(246,173,85,0.3)",
+              borderRadius: "var(--radius)", fontSize: 12, color: "var(--ink-3)" }}
+          >
+            <span style={{ color: "#f6ad55", fontWeight: 700, flexShrink: 0 }}>⚠ Estimated defaults</span>
+            <span>Run-rate EBITDA is grown from today at the sector rate and discounted at the sector WACC. Open <span className="mono" style={{ color: "var(--ink-2)" }}>Assumptions</span> to enter your own run-rate, year, and target multiple for a firm fair value.</span>
+          </motion.div>
+        )}
+
         {/* Primary + Cross-Check Method Cards */}
         <div className="grid grid-cols-2 gap-4">
           {primary && (

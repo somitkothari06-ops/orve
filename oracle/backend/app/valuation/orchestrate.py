@@ -29,6 +29,7 @@ from app.valuation.methods import (
     value_sotp,
 )
 from app.valuation.reconciliation import reconcile_segments_vs_consolidated
+from app.valuation.smart_defaults import get_smart_defaults
 from app.valuation.router import Archetype, route
 from app.valuation.workbench import cross_check, margin_of_safety, sensitivity_tornado
 
@@ -69,6 +70,8 @@ def _defaults(ds: CompanyDataset) -> dict:
         "dividend": _f(ds.dividend_per_share),
         "cur_ev_ebitda": cur_ev_ebitda,
         "cur_ev_sales": cur_ev_sales,
+        "sector": ds.sector,
+        "industry": ds.industry,
     }
 
 
@@ -84,15 +87,35 @@ def _dcf_inputs(d: dict, ov: dict) -> DCFInputs:
     )
 
 
+# Keys that, if the user has supplied any, mean the EV/EBITDA assumptions are no
+# longer placeholder defaults.
+_EV_EBITDA_USER_KEYS = ("run_rate_ebitda", "run_rate_year", "target_multiple",
+                        "discount_back_rate", "discount_back_years", "run_rate_growth")
+
+# A run-rate normalises over ~3 years by convention — short enough to be credible,
+# long enough that the discount actually bites.
+_EV_EBITDA_HORIZON_YEARS = 3
+
+
 def _ev_ebitda_inputs(d: dict, ov: dict) -> EVEBITDAInputs:
+    # Seed a real forward view instead of echoing today's price back: grow current
+    # EBITDA at the sector-calibrated rate over a short horizon, then discount at the
+    # sector WACC. Without this the defaults (today's EBITDA × today's multiple,
+    # discounted 0 years) trivially reconstruct the market price → 0% margin of safety
+    # and a discount-rate sensitivity of exactly zero.
+    sd = get_smart_defaults(d.get("sector"), d.get("industry"))
+    horizon = ov.get("discount_back_years", _EV_EBITDA_HORIZON_YEARS)
+    growth = ov.get("run_rate_growth", sd.get("initial_growth_rate", 0.10))
+    base_ebitda = d["ebitda"]
+    default_run_rate = base_ebitda * (1 + growth) ** horizon if base_ebitda else 0.0
     return EVEBITDAInputs(
-        run_rate_ebitda=ov.get("run_rate_ebitda", d["ebitda"]) or 0.0,
-        run_rate_year=ov.get("run_rate_year", 0),
+        run_rate_ebitda=ov.get("run_rate_ebitda", default_run_rate) or 0.0,
+        run_rate_year=ov.get("run_rate_year", horizon),
         target_multiple=ov.get("target_multiple", d["cur_ev_ebitda"] or 10.0),
         net_debt=ov.get("net_debt", d["net_debt"]),
         shares=ov.get("shares", d["shares"]) or 0.0,
-        discount_back_rate=ov.get("discount_back_rate", 0.12),
-        discount_back_years=ov.get("discount_back_years", 0),
+        discount_back_rate=ov.get("discount_back_rate", sd.get("wacc", 0.12)),
+        discount_back_years=ov.get("discount_back_years", horizon),
         multiple_flex=ov.get("multiple_flex", 0.10),
         fcf_conversion=ov.get("fcf_conversion", 0.55),
         rdcf_wacc=ov.get("rdcf_wacc", 0.11),
@@ -221,7 +244,16 @@ def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict
     primary_name = decision.primary_method
     cross_name = decision.cross_check_method
 
-    primary_result, primary_inputs = _compute(primary_name, d, assumptions.get(primary_name, {}))
+    primary_ov = assumptions.get(primary_name, {})
+    primary_result, primary_inputs = _compute(primary_name, d, primary_ov)
+
+    # Flag when an EV/EBITDA valuation is running on estimated defaults (user hasn't
+    # entered a forward run-rate / multiple) so the UI can say so rather than present
+    # the seeded number as a firm view.
+    assumptions_placeholder = (
+        primary_name in ("ev_ebitda", "reverse_dcf")
+        and not any(k in primary_ov for k in _EV_EBITDA_USER_KEYS)
+    )
 
     # The reverse-DCF cross-check is not a second per-share method — it is the
     # EV/EBITDA a DCF *implies*, compared to the chosen multiple (it lives in the
@@ -276,6 +308,7 @@ def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict
         "cross_check": cross_result.to_dict() if cross_result is not None else None,
         "cross_check_comparison": comparison,
         "margin_of_safety": mos,
+        "assumptions_placeholder": assumptions_placeholder,
         "sensitivity": sensitivity,
         "reconciliations": [r.to_dict() for r in extra_reconciliations],
         "dataset": ds.to_dict(),
