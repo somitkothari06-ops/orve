@@ -293,27 +293,49 @@ _SECTOR_TAGS = {
 }
 
 
-def parse_sector_industry(soup: BeautifulSoup) -> tuple[str | None, str | None]:
-    """Extract sector and industry from screener.in .company-links tags.
+# Index-membership links that follow the sector breadcrumb in #peers — used
+# as a stop marker so we don't treat "BSE Sensex"/"Nifty 50" as an industry.
+_INDEX_PREFIXES = ("bse", "nifty", "sensex", "s&p", "dollex")
 
-    Returns (sector, industry) where sector is normalised to yfinance-style
-    naming (e.g. 'Financial Services', 'Technology'). Both may be None.
+
+def parse_sector_industry(soup: BeautifulSoup) -> tuple[str | None, str | None]:
+    """Extract sector and industry from screener.in's classification breadcrumb.
+
+    screener puts a sector breadcrumb in the #peers block, e.g.
+    ['Energy', 'Oil, Gas & Consumable Fuels', 'Petroleum Products',
+     'Refineries & Marketing', 'BSE Sensex', 'Nifty 50', ...]
+    The leading links (before the index memberships) are the sector →
+    sub-industry hierarchy. We map the broad end to yfinance-style sector
+    naming and keep the most specific link as the industry label.
+
+    Returns (sector, industry); both may be None.
     """
-    tags = [
+    links = [
         a.get_text(" ", strip=True)
-        for a in soup.select(".company-links a")
+        for a in soup.select("#peers a")
         if a.get_text(strip=True)
     ]
+    breadcrumb: list[str] = []
+    for t in links:
+        tl = t.lower()
+        if t.startswith("[") or tl == "show all":
+            continue  # footnote markers / expander
+        if any(tl.startswith(p) for p in _INDEX_PREFIXES):
+            break  # reached index memberships — breadcrumb is done
+        breadcrumb.append(t)
+
+    if not breadcrumb:
+        return None, None
+
+    industry = breadcrumb[-1]  # most specific classification
+    breadcrumb_text = " ".join(breadcrumb).lower()
     sector = None
-    industry = None
-    for tag in tags:
-        t = tag.lower()
-        for keyword, mapped in _SECTOR_TAGS.items():
-            if keyword in t:
-                if sector is None:
-                    sector = mapped
-                    industry = tag  # raw tag becomes industry label
-                break
+    for keyword, mapped in _SECTOR_TAGS.items():
+        if keyword in breadcrumb_text:
+            sector = mapped
+            break
+    if sector is None:
+        sector = breadcrumb[0]  # fall back to screener's own top-level label
     return sector, industry
 
 

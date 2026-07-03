@@ -613,6 +613,17 @@ def macro_context(ticker: str):
         stock = fetch_stock_data(ticker)
         sector = stock.info.get("sector")
         industry = stock.info.get("industry")
+        # yfinance sector is empty when rate-limited — fall back to screener's
+        # classification breadcrumb so macro stays sector-specific, not generic.
+        if (not sector) and ticker.upper().endswith((".NS", ".BO")):
+            try:
+                from app.data.screener import scrape_screener
+                _sr = scrape_screener(ticker)
+                if not _sr.fetch_failed and _sr.fundamentals_raw:
+                    sector = sector or _sr.fundamentals_raw.get("sector")
+                    industry = industry or _sr.fundamentals_raw.get("industry")
+            except Exception:
+                pass
         result = build_macro_context(ticker, sector, industry)
         cache.set(key, result, TTL_MACRO)
         return result
