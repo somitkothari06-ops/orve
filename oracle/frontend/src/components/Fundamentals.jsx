@@ -781,7 +781,10 @@ export default function Fundamentals({ data }) {
   const debt = f.total_debt;
   const cash = f.total_cash;
   const ebitda = f.ebitda;
-  const ev = mcap != null && debt != null && cash != null ? mcap + debt - cash : null;
+  // Cash is often unknown from screener (yfinance rate-limited) — treat it as 0
+  // rather than blanking EV entirely. EV = market cap + debt - cash; with cash
+  // unknown this is the gross enterprise value, which matches the backend calc.
+  const ev = mcap != null && debt != null ? mcap + debt - (cash || 0) : null;
   const evEbitda = ev != null && ebitda ? ev / ebitda : null;
   const pb = m?.pb_current ?? null;
   const peHistorical = m?.pe_historical_avg ?? null;
