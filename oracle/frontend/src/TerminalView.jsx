@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Gauge, Target, BarChart3, Scale, Settings2, LineChart, BookOpenText, Layers,
-  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope,
+  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope, Trophy,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen } from "./api";
@@ -23,6 +23,7 @@ import Options from "./components/Options";
 import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
 import Intelligence from "./components/Intelligence";
 import Discover from "./components/Discover";
+import TrackRecord from "./components/TrackRecord";
 import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, SPRING } from "./design-system";
 
 
@@ -47,6 +48,7 @@ const NAV = [
   { key: "Options", label: "Options", icon: Activity },
   { key: "Alerts", label: "Alerts", icon: Bell },
   { key: "Discover", label: "Discover", icon: Telescope },
+  { key: "TrackRecord", label: "Track Record", icon: Trophy },
   { key: "Watchlist", label: "Watchlist", icon: Star },
   { key: "Portfolio", label: "Portfolio", icon: Briefcase },
 ];
@@ -658,6 +660,11 @@ export default function TerminalView() {
           {active === "Discover" && (
             <PageTransition key="Discover" mode="stack">
               <Discover onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
+            </PageTransition>
+          )}
+          {active === "TrackRecord" && (
+            <PageTransition key="TrackRecord" mode="stack">
+              <TrackRecord onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
             </PageTransition>
           )}
           {active === "Watchlist" && (
