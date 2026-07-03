@@ -194,7 +194,7 @@ function SensitivityBar({ label, positive, negative, maxAbs, delay }) {
   );
 }
 
-export default function Valuation({ ticker }) {
+export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   const [wb, setWb] = useState(null);
   const [assumptions, setAssumptions] = useState({
     // DCF
@@ -735,13 +735,15 @@ export default function Valuation({ ticker }) {
                   try {
                     const result = await computePositionSizing({
                       ticker: wb.ticker,
-                      orve_score: wb.primary?.assumptions ? (wb.primary?.per_share?.base != null ? 60 : 50) : 50,
-                      margin_of_safety_pct: mos.discount_pct || 0,
+                      orve_score: orveScore ?? 50,
+                      margin_of_safety_pct: marginOfSafety ?? mos.discount_pct ?? 0,
                       portfolio_value: portfolioValue,
                       sector_concentration_pct: sectorConc || 0,
                     });
                     setSizing(result);
-                  } catch {}
+                  } catch (err) {
+                    console.error("position sizing failed:", err);
+                  }
                 }}
                 style={{ padding: "7px 16px", borderRadius: 8, background: "var(--accent)", border: "none", color: "var(--bg)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
               >Calculate</button>

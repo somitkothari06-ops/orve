@@ -724,7 +724,13 @@ export default function TerminalView() {
                 )}
                 {active === "Range" && <Overview data={data} />}
                 {active === "Fundamentals" && <Fundamentals data={data} />}
-                {active === "Workbench" && <Valuation ticker={data.ticker} />}
+                {active === "Workbench" && (
+                  <Valuation
+                    ticker={data.ticker}
+                    orveScore={data.intelligence?.orve_score}
+                    marginOfSafety={data.intelligence?.margin_of_safety_pct}
+                  />
+                )}
                 {active === "Blend" && <Weights data={data} weights={weights} onChange={handleWeightsChange} />}
                 {active === "Trends" && <Technicals data={data} />}
                 {active === "Macro" && <MacroContext data={data} />}
