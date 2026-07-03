@@ -356,7 +356,7 @@ function CorporateActions({ ticker, currentPrice }) {
                 border: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <span style={{ fontSize: 11, color: "var(--ink-4)" }}>{d.date}</span>
                 <span className="mono" style={{ fontSize: 13, color: "var(--up)", fontWeight: 600 }}>
-                  {cur}{d.amount}
+                  {d.amount != null ? `${cur}${d.amount}` : (d.label || "—")}
                 </span>
               </div>
             ))}

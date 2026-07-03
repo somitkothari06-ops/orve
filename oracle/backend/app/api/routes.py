@@ -589,16 +589,31 @@ def corporate_actions(ticker: str):
                     label = f"Reverse Split ({ratio}x)"
                 splits.append({"date": date_str, "ratio": ratio, "label": label})
 
-        return {
+        result = {
             "ticker": ticker,
             "currency": currency,
             "dividends": list(reversed(dividends[-20:])),
             "splits": list(reversed(splits)),
         }
+        # yfinance returned an empty action set (rate-limited) — fall back to NSE
+        if not result["dividends"] and not result["splits"] and ticker.upper().endswith((".NS", ".BO")):
+            from app.data.corporate_actions import get_nse_corporate_actions
+            nse = get_nse_corporate_actions(ticker)
+            if not nse.get("fetch_failed") and (nse["dividends"] or nse["splits"]):
+                return nse
+        return result
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("corporate_actions failed for %s: %s", ticker, exc)
+        logger.warning("corporate_actions (yfinance) failed for %s: %s — trying NSE", ticker, exc)
+        if ticker.upper().endswith((".NS", ".BO")):
+            try:
+                from app.data.corporate_actions import get_nse_corporate_actions
+                nse = get_nse_corporate_actions(ticker)
+                if not nse.get("fetch_failed"):
+                    return nse
+            except Exception:
+                pass
         return {"ticker": ticker, "currency": "INR", "dividends": [], "splits": [], "fetch_failed": True}
 
 
