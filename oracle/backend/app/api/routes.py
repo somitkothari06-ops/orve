@@ -111,6 +111,23 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
+        # yfinance failed. On Render this usually looks like a rate-limit (429),
+        # but a genuinely invalid symbol would loop the frontend's 429 auto-retry
+        # forever. For .NS/.BO, disambiguate via screener: if screener also can't
+        # find the page, it's not a real ticker → 404, not 429.
+        if ticker.upper().endswith((".NS", ".BO")):
+            try:
+                from app.data.screener import scrape_screener
+                sr = scrape_screener(ticker)
+                if sr.fetch_failed and "404" in (sr.fetch_failed_reason or ""):
+                    raise HTTPException(
+                        status_code=404,
+                        detail="No data found for this ticker. It may be delisted or the symbol is incorrect.",
+                    ) from exc
+            except HTTPException:
+                raise
+            except Exception:
+                pass
         _raise_for_yf(exc)
 
     # Some tickers (e.g. INFY.NS) report price in INR but P&L/balance-sheet
