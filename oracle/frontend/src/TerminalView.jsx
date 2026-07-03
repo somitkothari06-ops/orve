@@ -4,7 +4,7 @@ import {
   Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers } from "./api";
+import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen } from "./api";
 import { supabase } from "./lib/supabase";
 import Snapshot from "./components/Snapshot";
 import Overview from "./components/Overview";
@@ -380,6 +380,14 @@ export default function TerminalView() {
 
   const scoreAlertUnseen = scoreAlerts.filter(a => !a.seen).length;
 
+  // Mark score alerts seen (called when the user opens the Alerts tab). Optimistic
+  // local update + fire-and-forget server calls so the bell badge clears.
+  const markScoreAlertsSeen = (ids) => {
+    if (!ids || !ids.length) return;
+    setScoreAlerts(prev => prev.map(a => ids.includes(a.id) ? { ...a, seen: true } : a));
+    ids.forEach(id => { markScoreAlertSeen(id).catch(() => {}); });
+  };
+
   // Allow child components to switch tabs via custom event
   useEffect(() => {
     const handler = (e) => setActive(e.detail);
@@ -664,7 +672,7 @@ export default function TerminalView() {
           )}
           {active === "Alerts" && (
             <PageTransition key="Alerts" mode="stack">
-              <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} scoreAlerts={scoreAlerts} onNavigate={t => { loadTicker(t); setActive("Intelligence"); }} />
+              <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} scoreAlerts={scoreAlerts} onScoreAlertsSeen={markScoreAlertsSeen} onNavigate={t => { loadTicker(t); setActive("Intelligence"); }} />
             </PageTransition>
           )}
           {active === "VEDA" && !loading && (

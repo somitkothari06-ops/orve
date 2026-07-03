@@ -52,6 +52,8 @@ def margin_of_safety(current_price: float, base_value: float, threshold_pct: flo
     if base_value <= 0:
         return {"discount_pct": None, "flagged": False, "note": "base value not positive"}
     discount_pct = (base_value - current_price) / base_value * 100
+    if abs(discount_pct) < 0.05:  # kill negative-zero display ("-0.0%")
+        discount_pct = 0.0
     return {
         "discount_pct": discount_pct,
         "flagged": discount_pct >= threshold_pct,

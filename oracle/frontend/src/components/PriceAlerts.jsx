@@ -320,7 +320,7 @@ function ScoreAlertRow({ alert, onNavigate }) {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts = [], onNavigate }) {
+export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts = [], onScoreAlertsSeen, onNavigate }) {
   const [alerts, setAlerts] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -346,6 +346,13 @@ export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts
     const id = setInterval(load, 30_000);
     return () => clearInterval(id);
   }, [load]);
+
+  // Viewing the Alerts tab counts as reading score-change alerts — clear the bell
+  // badge by marking any unseen ones seen.
+  useEffect(() => {
+    const unseen = scoreAlerts.filter(a => !a.seen).map(a => a.id);
+    if (unseen.length) onScoreAlertsSeen?.(unseen);
+  }, [scoreAlerts, onScoreAlertsSeen]);
 
   async function handleDelete(id) {
     await deleteAlert(id).catch(() => {});

@@ -231,10 +231,15 @@ def detect_score_changes(session) -> int:
 
             # Check for verdict flip
             if old.verdict and new.verdict and old.verdict != new.verdict:
-                # Idempotency: skip if unseen alert exists for same ticker/kind/new_verdict
+                # Idempotency: dedupe on the *transition identity*, not on seen —
+                # the two most-recent snapshots stay the same until the stock is
+                # re-analysed, so keying on seen would re-fire this same flip on
+                # every tick once the user marks it read.
                 existing = (
                     session.query(OrveScoreAlert)
-                    .filter_by(ticker=ticker, kind="verdict_flip", new_verdict=new.verdict, seen=False)
+                    .filter_by(ticker=ticker, kind="verdict_flip",
+                               old_verdict=old.verdict, new_verdict=new.verdict,
+                               old_score=old.orve_score, new_score=new.orve_score)
                     .first()
                 )
                 if existing:
@@ -261,10 +266,12 @@ def detect_score_changes(session) -> int:
             if old.orve_score is not None and new.orve_score is not None:
                 score_diff = abs(new.orve_score - old.orve_score)
                 if score_diff >= 8:
-                    # Idempotency
+                    # Idempotency: dedupe on the transition (old+new score),
+                    # regardless of seen — same reasoning as verdict flips above.
                     existing = (
                         session.query(OrveScoreAlert)
-                        .filter_by(ticker=ticker, kind="score_move", new_score=new.orve_score, seen=False)
+                        .filter_by(ticker=ticker, kind="score_move",
+                                   old_score=old.orve_score, new_score=new.orve_score)
                         .first()
                     )
                     if existing:
