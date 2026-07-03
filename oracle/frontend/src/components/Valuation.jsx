@@ -5,15 +5,49 @@ import { getValuation, recomputeValuation, saveAssumptions, resetAssumptions, ge
 import { fmtNum, fmtPct } from "../format";
 import { renderMarkdownBlocks } from "./ui";
 
-const SLIDERS = [
-  { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital — blended cost of debt & equity", min: 0.05, max: 0.15, step: 0.0025 },
-  { key: "terminal_growth", label: "Terminal Growth", hint: "Long-term growth rate beyond the projection period", min: 0.01, max: 0.05, step: 0.0025 },
-  { key: "revenue_growth", label: "Revenue Growth", hint: "Expected annual revenue growth for the projection period", min: -0.05, max: 0.25, step: 0.005 },
-  { key: "operating_margin", label: "Operating Margin", hint: "Expected operating profit margin for the projection period", min: 0.15, max: 0.45, step: 0.005 },
+const SLIDERS_BY_METHOD = {
+  dcf: [
+    { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital — blended cost of debt & equity", min: 0.05, max: 0.20, step: 0.0025 },
+    { key: "terminal_growth", label: "Terminal Growth", hint: "Long-term growth rate beyond the projection period", min: 0.01, max: 0.07, step: 0.0025 },
+    { key: "initial_growth_rate", label: "Initial Growth", hint: "Near-term FCF growth rate for the projection period", min: -0.05, max: 0.30, step: 0.005 },
+  ],
+  ev_ebitda: [
+    { key: "target_multiple", label: "Target EV/EBITDA", hint: "Exit multiple applied to the run-rate EBITDA", min: 4, max: 30, step: 0.5, isRaw: true },
+    { key: "run_rate_growth", label: "EBITDA Growth", hint: "Annual rate to grow today's EBITDA to the run-rate year", min: -0.05, max: 0.30, step: 0.005 },
+    { key: "discount_back_rate", label: "Discount Rate (WACC)", hint: "Rate to discount the future EV back to today", min: 0.06, max: 0.20, step: 0.0025 },
+    { key: "discount_back_years", label: "Horizon (years)", hint: "Years forward to project the run-rate EBITDA", min: 1, max: 7, step: 1, isRaw: true },
+  ],
+  reverse_dcf: [
+    { key: "target_multiple", label: "Target EV/EBITDA", hint: "Exit multiple applied to the run-rate EBITDA", min: 4, max: 30, step: 0.5, isRaw: true },
+    { key: "run_rate_growth", label: "EBITDA Growth", hint: "Annual rate to grow today's EBITDA to the run-rate year", min: -0.05, max: 0.30, step: 0.005 },
+    { key: "discount_back_rate", label: "Discount Rate (WACC)", hint: "Rate to discount the future EV back to today", min: 0.06, max: 0.20, step: 0.0025 },
+    { key: "discount_back_years", label: "Horizon (years)", hint: "Years forward to project the run-rate EBITDA", min: 1, max: 7, step: 1, isRaw: true },
+  ],
+  pb_roe: [
+    { key: "sustainable_roe", label: "Sustainable RoE", hint: "Long-run return on equity the business can sustain", min: 0.05, max: 0.40, step: 0.005 },
+    { key: "cost_of_equity", label: "Cost of Equity", hint: "Required return for equity investors", min: 0.08, max: 0.20, step: 0.0025 },
+    { key: "growth", label: "Growth", hint: "Perpetual earnings growth rate", min: 0.01, max: 0.10, step: 0.0025 },
+  ],
+  peer_pe: [
+    { key: "peer_avg_forward_pe", label: "Peer Avg P/E", hint: "Sector median forward P/E multiple", min: 5, max: 60, step: 0.5, isRaw: true },
+    { key: "premium_discount", label: "Premium/Discount", hint: "Premium or discount to the peer multiple (+/−)", min: -0.30, max: 0.30, step: 0.025 },
+  ],
+  ddm: [
+    { key: "cost_of_equity", label: "Cost of Equity", hint: "Required return for equity investors", min: 0.08, max: 0.20, step: 0.0025 },
+    { key: "growth", label: "Dividend Growth", hint: "Perpetual dividend growth rate", min: 0.01, max: 0.10, step: 0.0025 },
+  ],
+  sotp: [
+    { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital", min: 0.05, max: 0.20, step: 0.0025 },
+  ],
+};
+// fallback for any method not listed above
+const SLIDERS_FALLBACK = [
+  { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital", min: 0.05, max: 0.20, step: 0.0025 },
 ];
 
-function fmtSlider(v) {
+function fmtSlider(v, isRaw) {
   if (v == null) return "—";
+  if (isRaw) return String(Math.round(v * 10) / 10);
   return fmtPct(v * 100);
 }
 
@@ -40,7 +74,7 @@ function Slider({ config, value, onChange }) {
           className="mono"
           style={{ fontSize: 14, fontWeight: 600, color: "var(--ink)" }}
         >
-          {fmtSlider(v)}
+          {fmtSlider(v, config.isRaw)}
         </motion.span>
       </div>
       <div style={{ position: "relative", height: 20, display: "flex", alignItems: "center" }}>
@@ -163,10 +197,22 @@ function SensitivityBar({ label, positive, negative, maxAbs, delay }) {
 export default function Valuation({ ticker }) {
   const [wb, setWb] = useState(null);
   const [assumptions, setAssumptions] = useState({
+    // DCF
     wacc: 0.11,
     terminal_growth: 0.04,
-    revenue_growth: 0.10,
-    operating_margin: 0.25,
+    initial_growth_rate: 0.10,
+    // EV/EBITDA / reverse_dcf
+    target_multiple: null,
+    run_rate_growth: null,
+    discount_back_rate: null,
+    discount_back_years: 3,
+    // PB/RoE
+    sustainable_roe: null,
+    cost_of_equity: 0.13,
+    growth: 0.05,
+    // Peer P/E
+    peer_avg_forward_pe: null,
+    premium_discount: 0.0,
   });
   const [primaryMethod, setPrimaryMethod] = useState("dcf");
   const [loading, setLoading] = useState(true);
@@ -180,7 +226,12 @@ export default function Valuation({ ticker }) {
 
   function withMethod(next) {
     const method = wb?.router?.primary_method || primaryMethod;
-    return { [method]: { ...next } };
+    const sliders = SLIDERS_BY_METHOD[method] || SLIDERS_FALLBACK;
+    const relevant = {};
+    for (const cfg of sliders) {
+      if (next[cfg.key] != null) relevant[cfg.key] = next[cfg.key];
+    }
+    return { [method]: relevant };
   }
 
   const load = useCallback(async () => {
@@ -193,10 +244,22 @@ export default function Valuation({ ticker }) {
       setPrimaryMethod(method);
       const used = d.primary?.assumptions || {};
       const merged = { ...assumptions };
+      // DCF
       if (used.wacc != null) merged.wacc = used.wacc;
       if (used.terminal_growth_rate != null) merged.terminal_growth = used.terminal_growth_rate;
-      if (used.revenue_growth_rate != null) merged.revenue_growth = used.revenue_growth_rate;
-      if (used.operating_margin != null) merged.operating_margin = used.operating_margin;
+      if (used.initial_growth_rate != null) merged.initial_growth_rate = used.initial_growth_rate;
+      // EV/EBITDA / reverse_dcf
+      if (used.target_multiple != null) merged.target_multiple = used.target_multiple;
+      if (used.run_rate_growth != null) merged.run_rate_growth = used.run_rate_growth;
+      if (used.discount_back_rate != null) merged.discount_back_rate = used.discount_back_rate;
+      if (used.discount_back_years != null) merged.discount_back_years = used.discount_back_years;
+      // PB/RoE / DDM
+      if (used.sustainable_roe != null) merged.sustainable_roe = used.sustainable_roe;
+      if (used.cost_of_equity != null) merged.cost_of_equity = used.cost_of_equity;
+      if (used.growth != null) merged.growth = used.growth;
+      // Peer P/E
+      if (used.peer_avg_forward_pe != null) merged.peer_avg_forward_pe = used.peer_avg_forward_pe;
+      if (used.premium_discount != null) merged.premium_discount = used.premium_discount;
       setAssumptions(merged);
     } catch (e) {
       setError(e?.response?.data?.detail || e.message);
@@ -260,10 +323,12 @@ export default function Valuation({ ticker }) {
       primary_value_bear: primary?.per_share?.bear != null ? `${cur} ${fmtNum(primary.per_share.bear, 0)}` : "N/A",
       primary_value_bull: primary?.per_share?.bull != null ? `${cur} ${fmtNum(primary.per_share.bull, 0)}` : "N/A",
       cross_check_value_base: cross?.per_share?.base != null ? `${cur} ${fmtNum(cross.per_share.base, 0)}` : "N/A",
-      wacc: fmtPct(assumptions.wacc * 100),
-      terminal_growth: fmtPct(assumptions.terminal_growth * 100),
-      revenue_growth: fmtPct(assumptions.revenue_growth * 100),
-      operating_margin: fmtPct(assumptions.operating_margin * 100),
+      wacc: fmtPct((assumptions.wacc || 0.11) * 100),
+      terminal_growth: fmtPct((assumptions.terminal_growth || 0.04) * 100),
+      target_multiple: assumptions.target_multiple != null ? String(assumptions.target_multiple) : "N/A",
+      run_rate_growth: assumptions.run_rate_growth != null ? fmtPct(assumptions.run_rate_growth * 100) : "N/A",
+      discount_back_rate: assumptions.discount_back_rate != null ? fmtPct(assumptions.discount_back_rate * 100) : "N/A",
+      discount_back_years: assumptions.discount_back_years != null ? String(assumptions.discount_back_years) : "3",
       margin_of_safety: mos.discount_pct != null ? fmtPct(mos.discount_pct) : "N/A",
       margin_of_safety_threshold: mos.threshold_pct != null ? `${mos.threshold_pct}%` : "40%",
       cross_check_gap: wb.cross_check_comparison?.gap_pct != null ? fmtPct(wb.cross_check_comparison.gap_pct) : "N/A",
@@ -342,7 +407,7 @@ export default function Valuation({ ticker }) {
         {showSliders && (
           <>
             <div className="hairline-b pb-4 mb-4">
-              {SLIDERS.map((cfg) => (
+              {(SLIDERS_BY_METHOD[wb?.router?.primary_method || primaryMethod] || SLIDERS_FALLBACK).map((cfg) => (
                 <Slider
                   key={cfg.key}
                   config={cfg}
