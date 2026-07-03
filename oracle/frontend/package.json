@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --force",
+    "build": "rm -rf node_modules/.vite && vite build",
     "lint": "oxlint",
     "preview": "vite preview"
   },
