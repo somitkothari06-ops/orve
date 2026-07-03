@@ -28,6 +28,15 @@ NSE_HEADERS = {
     "Referer": "https://www.nseindia.com/",
 }
 
+# ─── RBI repo rate ────────────────────────────────────────────────────────────
+# There is no clean free live API for the policy rate, so it's a labelled
+# constant surfaced with its "as of" date rather than a fake live tick. Update
+# both values after each RBI MPC meeting (roughly every 2 months). Last set from
+# the Jun 2026 MPC, which held the rate at 5.25%. Next MPC: 5-6 Aug 2026.
+RBI_REPO_RATE = 5.25
+RBI_REPO_RATE_AS_OF = "Jun 2026"
+
+
 # ─── Sector → NSE index name mapping ─────────────────────────────────────────
 
 SECTOR_TO_NSE_INDEX: dict[str, str] = {
@@ -360,7 +369,7 @@ def build_macro_context(
     ticker: str,
     sector: str | None,
     industry: str | None,
-    rbi_rate: float = 6.5,
+    rbi_rate: float = RBI_REPO_RATE,
 ) -> dict:
     """Build the full macro context payload for a stock.
 
@@ -429,10 +438,11 @@ def build_macro_context(
     indicators = []
     for defn in indicator_defs:
         if defn.ticker is None:
-            # Static value (RBI rate)
+            # Policy rate — a labelled reference value, not a live tick. Surface
+            # the "as of" date so the UI never presents it as real-time data.
             indicators.append({
                 "key": defn.key,
-                "label": defn.label,
+                "label": f"{defn.label} (as of {RBI_REPO_RATE_AS_OF})",
                 "value": rbi_rate,
                 "change_pct": None,
                 "unit": defn.unit,
