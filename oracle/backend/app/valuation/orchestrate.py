@@ -230,6 +230,84 @@ def _sensitivity(method: str, inputs) -> dict | None:
     return None
 
 
+def _implied_expectations(method: str, inputs, d: dict, current_price: float | None) -> dict | None:
+    """What EBITDA growth rate is the market pricing in at the current price?
+    Only meaningful for EV/EBITDA (the primary method for most Indian largecaps).
+    Solves: price = (ebitda*(1+g)^horizon * multiple - net_debt) / shares / (1+wacc)^horizon for g.
+    """
+    if method not in ("ev_ebitda", "reverse_dcf"):
+        return None
+    if not current_price or current_price <= 0:
+        return None
+    try:
+        from dataclasses import replace as dc_replace
+        base_ebitda = d.get("ebitda")
+        if not base_ebitda or base_ebitda <= 0:
+            return None
+        multiple = inputs.target_multiple
+        net_debt = inputs.net_debt
+        shares = inputs.shares
+        wacc = inputs.discount_back_rate
+        horizon = inputs.discount_back_years
+        if not shares or shares <= 0 or not multiple or multiple <= 0:
+            return None
+
+        # Binary search: find g such that today_per_share(g) == current_price
+        def today_price(g: float) -> float:
+            run_rate = base_ebitda * (1 + g) ** horizon
+            future_ev = multiple * run_rate
+            future_equity = future_ev - net_debt
+            today_equity = future_equity / (1 + wacc) ** horizon
+            return today_equity / shares
+
+        lo, hi = -0.30, 0.60
+        if today_price(lo) > current_price or today_price(hi) < current_price:
+            return None  # price outside solvable range
+
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if today_price(mid) < current_price:
+                lo = mid
+            else:
+                hi = mid
+        implied_g = (lo + hi) / 2
+
+        # Historical EBITDA CAGR from dataset trends if available
+        hist_cagr = None
+        try:
+            trends = d.get("ebitda_trend") or []
+            if len(trends) >= 2:
+                v0, vn = trends[0], trends[-1]
+                n = len(trends) - 1
+                if v0 and vn and v0 > 0 and vn > 0:
+                    hist_cagr = (vn / v0) ** (1 / n) - 1
+        except Exception:
+            pass
+
+        vs_historical = None
+        if hist_cagr is not None:
+            vs_historical = round((implied_g - hist_cagr) * 100, 1)
+
+        label = (
+            "Market is pricing in more growth than historical — priced for optimism"
+            if (vs_historical is not None and vs_historical > 3)
+            else "Market is pricing in less growth than historical — potential undervaluation"
+            if (vs_historical is not None and vs_historical < -3)
+            else "Market-implied growth is broadly in line with historical"
+        )
+
+        return {
+            "implied_growth_rate": round(implied_g * 100, 1),
+            "horizon_years": horizon,
+            "historical_cagr": round(hist_cagr * 100, 1) if hist_cagr is not None else None,
+            "vs_historical_pct": vs_historical,
+            "label": label,
+            "method": method,
+        }
+    except Exception:
+        return None
+
+
 def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict:
     assumptions = assumptions or {}
     d = _defaults(ds)
@@ -295,6 +373,8 @@ def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict
             if not seg_check.passed:
                 confidence = max(0.0, confidence - 20.0)
 
+    implied = _implied_expectations(primary_name, primary_inputs, d, _f(ds.price))
+
     return {
         "ticker": ds.ticker,
         "company_name": ds.company_name,
@@ -310,6 +390,7 @@ def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict
         "margin_of_safety": mos,
         "assumptions_placeholder": assumptions_placeholder,
         "sensitivity": sensitivity,
+        "implied_expectations": implied,
         "reconciliations": [r.to_dict() for r in extra_reconciliations],
         "dataset": ds.to_dict(),
     }

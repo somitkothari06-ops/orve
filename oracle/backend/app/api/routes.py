@@ -987,6 +987,20 @@ def macro_narrative(request: dict):
 # ─── ORVE Score Change Alerts ────────────────────────────────────────────
 
 
+def _parse_alert_detail(detail: str | None) -> dict | None:
+    """Parse alert detail — new alerts store JSON; old ones store plain text."""
+    if not detail:
+        return None
+    try:
+        import json as _json
+        parsed = _json.loads(detail)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return {"summary": detail}
+
+
 @router.get("/intelligence/alerts")
 def list_intelligence_alerts():
     session = get_session()
@@ -1009,6 +1023,7 @@ def list_intelligence_alerts():
                     "old_verdict": a.old_verdict,
                     "new_verdict": a.new_verdict,
                     "detail": a.detail,
+                    "archaeology": _parse_alert_detail(a.detail),
                     "created_at": a.created_at.isoformat(),
                     "seen": a.seen,
                 }
@@ -1153,3 +1168,67 @@ def mark_journal_reviewed(entry_id: int):
         return {"status": "ok"}
     finally:
         session.close()
+
+
+# ---------------------------------------------------------------------------
+# Position Sizing
+# ---------------------------------------------------------------------------
+
+class PositionSizingRequest(BaseModel):
+    ticker: str
+    orve_score: float
+    margin_of_safety_pct: float  # can be negative
+    portfolio_value: float       # user's total portfolio in same currency
+    sector_concentration_pct: float = 0.0  # current % of portfolio in this sector
+
+
+@router.post("/position-sizing")
+def compute_position_sizing(body: PositionSizingRequest):
+    """Kelly-lite position size: how much to allocate given score, MoS, and portfolio context."""
+    conviction = max(0.0, min(body.orve_score / 100, 1.0))
+    edge = max(0.0, body.margin_of_safety_pct / 100)  # only positive MoS counts
+
+    # Raw: conviction × edge × 2 (full Kelly at score=100, MoS=50% → 100%)
+    raw_pct = conviction * edge * 2.0
+
+    # Sector cap: never push sector above 30%
+    sector_room = max(0.0, 0.30 - body.sector_concentration_pct / 100)
+
+    # Single-stock cap: never more than 10% in one name
+    single_cap = 0.10
+
+    suggested_pct = min(raw_pct, sector_room, single_cap)
+    suggested_amount = suggested_pct * body.portfolio_value
+
+    # Build reasoning
+    constraints = []
+    if raw_pct > single_cap:
+        constraints.append(f"capped at 10% single-stock limit (raw score implied {raw_pct*100:.0f}%)")
+    if raw_pct > sector_room and sector_room < single_cap:
+        constraints.append(f"sector already at {body.sector_concentration_pct:.0f}% — room for {sector_room*100:.0f}% more before hitting 30% cap")
+    if edge <= 0:
+        constraints.append("margin of safety is negative — price above fair value; sizing set to 0")
+        suggested_pct = 0.0
+        suggested_amount = 0.0
+
+    if suggested_pct == 0.0:
+        label = "Do not add — no margin of safety or insufficient conviction"
+    elif suggested_pct < 0.03:
+        label = "Starter position only — low conviction or thin margin of safety"
+    elif suggested_pct < 0.06:
+        label = "Moderate position — reasonable risk/reward"
+    else:
+        label = "Full position — high conviction with meaningful margin of safety"
+
+    return {
+        "suggested_pct": round(suggested_pct * 100, 1),
+        "suggested_amount": round(suggested_amount, 0),
+        "label": label,
+        "constraints": constraints,
+        "inputs": {
+            "conviction_score": round(conviction * 100, 0),
+            "edge_mos_pct": round(edge * 100, 1),
+            "raw_uncapped_pct": round(raw_pct * 100, 1),
+            "sector_room_pct": round(sector_room * 100, 1),
+        },
+    }

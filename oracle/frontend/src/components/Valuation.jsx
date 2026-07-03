@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { TrendingUp, TrendingDown, Scale, ChevronRight, ChevronDown, Info, Save, RotateCcw, Sparkles } from "lucide-react";
 import { motion } from "./motion";
-import { getValuation, recomputeValuation, saveAssumptions, resetAssumptions, getValuationNarrative } from "../api";
+import { getValuation, recomputeValuation, saveAssumptions, resetAssumptions, getValuationNarrative, computePositionSizing } from "../api";
 import { fmtNum, fmtPct } from "../format";
 import { renderMarkdownBlocks } from "./ui";
 
@@ -222,6 +222,11 @@ export default function Valuation({ ticker }) {
   const [narrativeLoading, setNarrativeLoading] = useState(false);
   const [narrativeError, setNarrativeError] = useState(null);
   const [showSliders, setShowSliders] = useState(false);
+  const [portfolioValue, setPortfolioValue] = useState(() => {
+    try { return parseFloat(localStorage.getItem("orve_portfolio_value") || "") || null; } catch { return null; }
+  });
+  const [sectorConc, setSectorConc] = useState(0);
+  const [sizing, setSizing] = useState(null);
   const debounce = useRef(null);
   const wbRef = useRef(null);
 
@@ -376,6 +381,7 @@ export default function Valuation({ ticker }) {
   const router = wb.router || {};
   const comp = wb.cross_check_comparison || {};
   const mos = wb.margin_of_safety || {};
+  const implied = wb.implied_expectations || null;
   const sensitivityRows = wb.sensitivity?.rows || [];
   const swingPcts = sensitivityRows.map((r) => [
     r.high_output != null && price ? r.high_output / price - 1 : 0,
@@ -652,6 +658,115 @@ export default function Valuation({ ticker }) {
             </div>
           </motion.div>
         )}
+
+        {/* Price-Implied Expectations */}
+        {implied && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: 0.22 }}
+            className="glass-panel" style={{ padding: 20 }}
+          >
+            <div className="flex items-center gap-2 mb-4">
+              <TrendingUp size={14} style={{ color: "var(--ink-4)" }} />
+              <span className="eyebrow">Price-Implied Expectations</span>
+              <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 4 }}>— what growth the market is pricing in</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 8 }}>
+              <span style={{ fontSize: 28, fontWeight: 700, color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>
+                {implied.implied_growth_rate > 0 ? "+" : ""}{implied.implied_growth_rate}%
+              </span>
+              <span style={{ fontSize: 13, color: "var(--ink-4)" }}>implied EBITDA growth over {implied.horizon_years}yr</span>
+            </div>
+            {implied.historical_cagr != null && (
+              <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 6 }}>
+                Historical 3yr CAGR: <strong>{implied.historical_cagr > 0 ? "+" : ""}{implied.historical_cagr}%</strong>
+                {implied.vs_historical_pct != null && (
+                  <span style={{ marginLeft: 8, color: implied.vs_historical_pct > 3 ? "var(--down)" : implied.vs_historical_pct < -3 ? "var(--up)" : "var(--ink-4)" }}>
+                    ({implied.vs_historical_pct > 0 ? "+" : ""}{implied.vs_historical_pct}% vs history)
+                  </span>
+                )}
+              </div>
+            )}
+            <div style={{ fontSize: 11, color: "var(--ink-4)", fontStyle: "italic" }}>{implied.label}</div>
+          </motion.div>
+        )}
+
+        {/* Position Sizing */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, delay: 0.25 }}
+          className="glass-panel" style={{ padding: 20 }}
+        >
+          <div className="flex items-center gap-2 mb-4">
+            <Scale size={14} style={{ color: "var(--ink-4)" }} />
+            <span className="eyebrow">Position Sizing</span>
+            <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 4 }}>— how much to allocate</span>
+          </div>
+          <div style={{ display: "flex", gap: 12, marginBottom: 12, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-4)", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.05em" }}>Portfolio Value (₹)</div>
+              <input
+                type="number"
+                placeholder="e.g. 500000"
+                value={portfolioValue || ""}
+                onChange={e => {
+                  const v = parseFloat(e.target.value) || null;
+                  setPortfolioValue(v);
+                  if (v) { try { localStorage.setItem("orve_portfolio_value", String(v)); } catch {} }
+                  setSizing(null);
+                }}
+                style={{ width: "100%", background: "var(--panel-2)", border: "1px solid var(--panel-3)", borderRadius: 8, padding: "7px 10px", color: "var(--ink)", fontSize: 13 }}
+              />
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ fontSize: 11, color: "var(--ink-4)", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.05em" }}>Sector % in Portfolio</div>
+              <input
+                type="number"
+                placeholder="e.g. 15"
+                value={sectorConc || ""}
+                onChange={e => { setSectorConc(parseFloat(e.target.value) || 0); setSizing(null); }}
+                style={{ width: "100%", background: "var(--panel-2)", border: "1px solid var(--panel-3)", borderRadius: 8, padding: "7px 10px", color: "var(--ink)", fontSize: 13 }}
+              />
+            </div>
+            <div style={{ display: "flex", alignItems: "flex-end" }}>
+              <button
+                onClick={async () => {
+                  if (!portfolioValue || !wb) return;
+                  try {
+                    const result = await computePositionSizing({
+                      ticker: wb.ticker,
+                      orve_score: wb.primary?.assumptions ? (wb.primary?.per_share?.base != null ? 60 : 50) : 50,
+                      margin_of_safety_pct: mos.discount_pct || 0,
+                      portfolio_value: portfolioValue,
+                      sector_concentration_pct: sectorConc || 0,
+                    });
+                    setSizing(result);
+                  } catch {}
+                }}
+                style={{ padding: "7px 16px", borderRadius: 8, background: "var(--accent)", border: "none", color: "var(--bg)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >Calculate</button>
+            </div>
+          </div>
+          {sizing && (
+            <div style={{ background: "var(--panel-2)", borderRadius: 8, padding: "12px 16px" }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 6 }}>
+                <span style={{ fontSize: 26, fontWeight: 700, color: sizing.suggested_pct > 0 ? "var(--up)" : "var(--ink-4)", fontVariantNumeric: "tabular-nums" }}>
+                  {sizing.suggested_pct}%
+                </span>
+                {portfolioValue && sizing.suggested_amount > 0 && (
+                  <span style={{ fontSize: 14, color: "var(--ink-3)" }}>≈ ₹{fmtNum(sizing.suggested_amount, 0)}</span>
+                )}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 6 }}>{sizing.label}</div>
+              {sizing.constraints?.map((c, i) => (
+                <div key={i} style={{ fontSize: 11, color: "var(--ink-4)", marginTop: 3 }}>• {c}</div>
+              ))}
+            </div>
+          )}
+          {!portfolioValue && (
+            <div style={{ fontSize: 11, color: "var(--ink-5)", fontStyle: "italic" }}>Enter your portfolio value to get a suggested allocation.</div>
+          )}
+        </motion.div>
 
         {/* Valuation Narrative */}
         <motion.div

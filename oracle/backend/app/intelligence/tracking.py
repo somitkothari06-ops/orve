@@ -16,6 +16,7 @@ This module:
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date, datetime, timezone
 
@@ -175,6 +176,21 @@ def compute_track_record(session, max_price_fetches: int = 40) -> dict:
     }
 
 
+def _pillar_diffs(old_pillars: dict | None, new_pillars: dict | None) -> dict:
+    """Return per-pillar delta (new - old) for all pillars present in either snapshot."""
+    if not old_pillars and not new_pillars:
+        return {}
+    old_p = old_pillars or {}
+    new_p = new_pillars or {}
+    diffs = {}
+    for name in set(old_p) | set(new_p):
+        ov = old_p.get(name)
+        nv = new_p.get(name)
+        if ov is not None and nv is not None:
+            diffs[name] = round(nv - ov, 1)
+    return diffs
+
+
 def _biggest_pillar_mover(old_pillars: dict | None, new_pillars: dict | None) -> str:
     """Return the pillar name with the largest absolute score drop."""
     if not old_pillars or not new_pillars:
@@ -226,8 +242,9 @@ def detect_score_changes(session) -> int:
             if old.snapshot_date == new.snapshot_date:
                 continue
 
-            # Determine the biggest pillar mover
+            # Determine pillar changes
             mover = _biggest_pillar_mover(old.pillars, new.pillars)
+            diffs = _pillar_diffs(old.pillars, new.pillars)
 
             # Check for verdict flip
             if old.verdict and new.verdict and old.verdict != new.verdict:
@@ -245,9 +262,16 @@ def detect_score_changes(session) -> int:
                 if existing:
                     continue
 
-                detail = f"{new.company_name or ticker} moved from {old.verdict} to {new.verdict}"
+                summary = f"{new.company_name or ticker} moved from {old.verdict} to {new.verdict}"
                 if mover:
-                    detail += f" — {mover.capitalize()} pillar dropped {abs(old.pillars.get(mover, 0) - new.pillars.get(mover, 0)):.0f} pts"
+                    summary += f" — {mover.capitalize()} pillar dropped {abs(old.pillars.get(mover, 0) - new.pillars.get(mover, 0)):.0f} pts"
+                detail = json.dumps({
+                    "summary": summary,
+                    "pillar_diffs": diffs,
+                    "biggest_mover": mover,
+                    "old_pillars": old.pillars,
+                    "new_pillars": new.pillars,
+                })
 
                 session.add(OrveScoreAlert(
                     ticker=ticker,
@@ -278,9 +302,16 @@ def detect_score_changes(session) -> int:
                         continue
 
                     direction = "improved" if new.orve_score > old.orve_score else "declined"
-                    detail = f"{new.company_name or ticker} ORVE score {direction} from {old.orve_score:.0f} to {new.orve_score:.0f} ({score_diff:.0f} pts)"
+                    summary = f"{new.company_name or ticker} ORVE score {direction} from {old.orve_score:.0f} to {new.orve_score:.0f} ({score_diff:.0f} pts)"
                     if mover:
-                        detail += f" — {mover.capitalize()} pillar moved most"
+                        summary += f" — {mover.capitalize()} pillar moved most"
+                    detail = json.dumps({
+                        "summary": summary,
+                        "pillar_diffs": diffs,
+                        "biggest_mover": mover,
+                        "old_pillars": old.pillars,
+                        "new_pillars": new.pillars,
+                    })
 
                     session.add(OrveScoreAlert(
                         ticker=ticker,

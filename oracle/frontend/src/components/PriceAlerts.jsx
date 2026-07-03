@@ -310,8 +310,27 @@ function ScoreAlertRow({ alert, onNavigate }) {
             </span>
           )}
         </div>
-        <div style={{ fontSize: 11, color: "var(--ink-3)", lineHeight: 1.4 }}>{alert.detail}</div>
-        <div style={{ fontSize: 10, color: "var(--ink-4)", marginTop: 2 }}>
+        <div style={{ fontSize: 11, color: "var(--ink-3)", lineHeight: 1.4 }}>
+          {alert.archaeology?.summary || alert.detail}
+        </div>
+        {/* Score archaeology — pillar diffs */}
+        {alert.archaeology?.pillar_diffs && Object.keys(alert.archaeology.pillar_diffs).length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+            {Object.entries(alert.archaeology.pillar_diffs)
+              .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+              .map(([pillar, delta]) => (
+                <span key={pillar} style={{
+                  fontSize: 10, padding: "1px 6px", borderRadius: 3,
+                  background: delta > 0 ? "rgba(34,197,94,0.08)" : "rgba(239,68,68,0.08)",
+                  color: delta > 0 ? "var(--up)" : "var(--down)",
+                  border: `1px solid ${delta > 0 ? "rgba(34,197,94,0.2)" : "rgba(239,68,68,0.2)"}`,
+                }}>
+                  {pillar} {delta > 0 ? "+" : ""}{delta}
+                </span>
+              ))}
+          </div>
+        )}
+        <div style={{ fontSize: 10, color: "var(--ink-4)", marginTop: 4 }}>
           {new Date(alert.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}
         </div>
       </div>

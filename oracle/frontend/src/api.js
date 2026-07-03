@@ -307,3 +307,9 @@ export async function markJournalReviewed(id) {
     const { data } = await client.post(`/journal/${id}/review`);
     return data;
 }
+
+// Position Sizing
+export async function computePositionSizing(payload) {
+    const { data } = await client.post("/position-sizing", payload);
+    return data;
+}
