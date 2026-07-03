@@ -638,15 +638,42 @@ def _search_screener_slug(query: str) -> str | None:
     return None
 
 
+def _has_financials(html: str) -> bool:
+    """True if the page's profit-loss section actually has data rows. Some
+    companies (standalone-only entities like IRFC) serve a valid /consolidated/
+    page with EMPTY statements — we must fall back to the standalone page for
+    those, not treat the empty consolidated page as authoritative."""
+    try:
+        soup = BeautifulSoup(html, "lxml")
+        pl = _parse_financial_table(soup, "#profit-loss")
+        # Real data means at least one labeled row (Sales/Revenue/…) parsed —
+        # not just an empty table shell of header <tr>s (which the consolidated
+        # page of a standalone-only company still renders).
+        return any(k for k in pl.keys() if k != "")
+    except Exception:
+        return False
+
+
 def _fetch_by_slug(slug: str) -> "requests.Response":
     _respect_rate_limit()
-    resp = requests.get(
+    consolidated = requests.get(
         f"{BASE_URL}/{slug}/consolidated/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS
     )
-    if resp.status_code == 404:
-        _respect_rate_limit()
-        resp = requests.get(f"{BASE_URL}/{slug}/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
-    return resp
+    # Prefer consolidated, but only if it actually carries financial statements.
+    # A 200 with empty statements (standalone-only company) must fall through to
+    # the standalone page rather than be accepted as-is.
+    if consolidated.status_code == 200 and _has_financials(consolidated.text):
+        return consolidated
+
+    _respect_rate_limit()
+    standalone = requests.get(
+        f"{BASE_URL}/{slug}/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS
+    )
+    if standalone.status_code == 200:
+        return standalone
+    # Standalone missing too — return the consolidated response (even if empty)
+    # so the caller's normal 404/empty handling applies.
+    return consolidated
 
 
 def _fetch_html(ticker: str) -> str:
