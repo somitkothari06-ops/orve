@@ -832,7 +832,10 @@ export default function Fundamentals({ data }) {
           <div className="eyebrow" style={{ marginBottom: 12 }}>Financial Health</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px 24px" }}>
             <ValueBar label="Total Debt" value={debt || 0} maxValue={Math.max(debt || 0, cash || 0, 1)} suffix={fmtMoney(debt, currency)} color="var(--ink-3)" />
-            <ValueBar label="Cash & Equivalents" value={cash || 0} maxValue={Math.max(debt || 0, cash || 0, 1)} suffix={fmtMoney(cash, currency)} color="var(--up)" />
+            {cash != null
+              ? <ValueBar label="Cash & Equivalents" value={cash} maxValue={Math.max(debt || 0, cash, 1)} suffix={fmtMoney(cash, currency)} color="var(--up)" />
+              : <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 0" }}><span style={{ color: "var(--ink-3)" }}>Cash & Equivalents</span><span style={{ color: "var(--ink-3)" }}>—</span></div>
+            }
             <ValueBar label="EBITDA" value={ebitda || 0} maxValue={Math.max(ebitda || 0, 1)} suffix={fmtMoney(ebitda, currency)} color="var(--ink)" />
             <ValueBar label="Net Cash (Debt−Cash)" value={Math.abs((debt || 0) - (cash || 0))} maxValue={Math.max(debt || 0, cash || 0, 1)} 
               suffix={debt > cash ? `Net Debt ${fmtMoney(debt - cash, currency)}` : `Net Cash ${fmtMoney(cash - debt, currency)}`}

@@ -40,7 +40,7 @@ FAILURE_CACHE_TTL_MINUTES = 15  # retry sooner after a failure than after a succ
 # Bump whenever the cached payload gains fields (financials_raw, sector, etc.).
 # A cached entry with an older/absent _schema is treated as stale and re-fetched,
 # so new fields populate immediately on deploy instead of waiting out the 6h TTL.
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 
 _last_request_at: float = 0.0
 _NO_CACHE = object()
@@ -422,6 +422,11 @@ def parse_financials_raw(soup: BeautifulSoup) -> dict:
         "equity_capital_cr":   _latest(_series_values(bs, "Equity Capital")),
         "reserves_cr":         _latest(_series_values(bs, "Reserves")),
         "investments_cr":      _latest(_series_values(bs, "Investments")),
+        # Cash & equivalents — screener uses several row labels depending on company type
+        "cash_cr": _latest(
+            _series_values(bs, "Cash & Bank", "Cash & Balances with RBI", "Cash and Cash Equivalents",
+                           "Cash & Equivalents", "Cash & Short Term Investments")
+        ),
         "cfo_cr":              _latest(cfo_s),
         "cfi_cr":              _latest(_series_values(cf, "Cash from Investing Activity")),
         "cff_cr":              _latest(_series_values(cf, "Cash from Financing Activity")),
@@ -543,8 +548,8 @@ def build_yfinance_info_from_screener(
         "earningsGrowth": earnings_growth,
         "revenueGrowth": revenue_growth,
         "operatingMargins": operating_margins,
-        # Still not available from screener.in
-        "totalCash": None,
+        # Cash from balance sheet (several row-label variants across company types)
+        "totalCash": fin.get("cash_cr") * CR if fin and fin.get("cash_cr") is not None else None,
         "sector": raw.get("sector"),
         "industry": raw.get("industry"),
         "longBusinessSummary": None,
