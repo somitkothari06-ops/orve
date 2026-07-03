@@ -293,7 +293,7 @@ function MarketBanner({ data }) {
   );
 }
 
-function StockHeader({ data, ticker, active, loading, error, alerts = [] }) {
+function StockHeader({ data, ticker, active, loading, error, alerts = [], scoreUnseen = 0 }) {
   const up = data ? (data.blended.upside_pct_base == null || data.blended.upside_pct_base >= 0) : true;
   const title = data ? data.company_name : loading ? "Loading..." : ticker;
   return (
@@ -322,7 +322,7 @@ function StockHeader({ data, ticker, active, loading, error, alerts = [] }) {
             style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{data.ticker}</motion.span>}
           {!data && error && <span style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{ticker}</span>}
           {ticker && !["Watchlist","Portfolio"].includes(active) && <WatchlistStar ticker={ticker} size={15} />}
-          {ticker && !["Watchlist","Portfolio"].includes(active) && <AlertBell alerts={alerts} onClick={() => {}} scoreUnseen={scoreAlertUnseen} />}
+          {ticker && !["Watchlist","Portfolio"].includes(active) && <AlertBell alerts={alerts} onClick={() => {}} scoreUnseen={scoreUnseen} />}
         </h1>
       </div>
       <motion.div className="price-block"
@@ -612,7 +612,7 @@ export default function TerminalView() {
         <MarketBanner data={data} />
       </motion.div>
 
-      <StockHeader data={data} ticker={ticker} active={active} loading={loading} error={error} alerts={alerts} />
+      <StockHeader data={data} ticker={ticker} active={active} loading={loading} error={error} alerts={alerts} scoreUnseen={scoreAlertUnseen} />
 
       <main className="workspace">
         <AnimatePresence mode="wait">
