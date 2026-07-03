@@ -592,17 +592,58 @@ def _respect_rate_limit() -> None:
     _last_request_at = time.monotonic()
 
 
+# NSE symbols that don't match their screener.in slug (usually after a rename
+# or demerger). screener's search API can't always resolve the old symbol, so
+# these are pinned explicitly. Extend as new mismatches surface.
+_SLUG_OVERRIDES = {
+    "TATAMOTORS": "TMCV",  # Tata Motors Ltd — commercial-vehicle entity post-demerger
+}
+
+
+def _search_screener_slug(query: str) -> str | None:
+    """Resolve a company to its screener.in slug via the search API.
+    Returns e.g. 'TMCV' from '/company/TMCV/consolidated/', or None."""
+    try:
+        _respect_rate_limit()
+        r = requests.get(
+            "https://www.screener.in/api/company/search/",
+            params={"q": query}, headers={"User-Agent": USER_AGENT},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+        )
+        r.raise_for_status()
+        results = r.json()
+        if results:
+            parts = [p for p in (results[0].get("url") or "").split("/") if p]
+            if len(parts) >= 2 and parts[0] == "company":
+                return parts[1]
+    except Exception:  # noqa: BLE001 — search is best-effort
+        pass
+    return None
+
+
+def _fetch_by_slug(slug: str) -> "requests.Response":
+    _respect_rate_limit()
+    resp = requests.get(
+        f"{BASE_URL}/{slug}/consolidated/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS
+    )
+    if resp.status_code == 404:
+        _respect_rate_limit()
+        resp = requests.get(f"{BASE_URL}/{slug}/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
+    return resp
+
+
 def _fetch_html(ticker: str) -> str:
     bare = ticker.split(".")[0]
-    _respect_rate_limit()
-    response = requests.get(
-        f"{BASE_URL}/{bare}/consolidated/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS
-    )
-    if response.status_code == 404:
-        _respect_rate_limit()
-        response = requests.get(f"{BASE_URL}/{bare}/", headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS)
-    response.raise_for_status()
-    return response.text
+    slug = _SLUG_OVERRIDES.get(bare.upper(), bare)
+    resp = _fetch_by_slug(slug)
+    # Symbol didn't match a screener slug — resolve via search (handles renames
+    # and demergers, e.g. TATAMOTORS → TMCV) and retry once.
+    if resp.status_code == 404 and slug == bare:
+        resolved = _search_screener_slug(bare)
+        if resolved and resolved.upper() != bare.upper():
+            resp = _fetch_by_slug(resolved)
+    resp.raise_for_status()
+    return resp.text
 
 
 def _cache_get(ticker: str) -> dict | None | object:
