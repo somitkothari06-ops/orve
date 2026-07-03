@@ -479,6 +479,7 @@ def build_yfinance_info_from_screener(
         "sharesOutstanding": round(shares) if shares else None,
         "trailingPE": raw.get("pe"),
         "bookValue": raw.get("book_value"),
+        "priceToBook": (price / raw.get("book_value")) if (price and raw.get("book_value") and raw.get("book_value") > 0) else None,
         "trailingEps": eps,
         "returnOnEquity": roe_pct / 100 if roe_pct is not None else None,
         "fiftyTwoWeekHigh": raw.get("52w_high"),

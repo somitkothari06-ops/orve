@@ -127,14 +127,28 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         indicator_df = stock.price_history.copy()
         signals = []
 
-    # Fetch screener financials for DCF fallback when yfinance cashflow is empty
+    # Fetch screener data for two purposes:
+    # 1. DCF fallback: screener CFO/CFI series when yfinance cashflow is empty
+    # 2. Multiples fallback: patch stock.info with trailingPE/bookValue/trailingEps
+    #    from screener so multiples valuation works even when yfinance is rate-limited.
+    #    This is critical for financial institutions where DCF is excluded — without
+    #    screener-patched info, multiples also return null and the blend is fully empty.
     _screener_fin = None
     if ticker.upper().endswith((".NS", ".BO")):
         try:
-            from app.data.screener import scrape_screener
+            from app.data.screener import scrape_screener, build_yfinance_info_from_screener
             _sr = scrape_screener(ticker)
-            if not _sr.fetch_failed and _sr.financials_raw:
-                _screener_fin = _sr.financials_raw
+            if not _sr.fetch_failed:
+                if _sr.financials_raw:
+                    _screener_fin = _sr.financials_raw
+                if _sr.fundamentals_raw:
+                    _screener_info = build_yfinance_info_from_screener(
+                        _sr.fundamentals_raw, _sr.company_name, _sr.financials_raw
+                    )
+                    # Fill only missing fields — never overwrite live yfinance data
+                    for _k, _v in _screener_info.items():
+                        if _v is not None and not stock.info.get(_k):
+                            stock.info[_k] = _v
         except Exception:
             pass
 
