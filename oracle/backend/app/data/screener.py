@@ -496,6 +496,22 @@ def build_yfinance_info_from_screener(
     # EPS: prefer financials table (annual EPS in Rs), fall back to top-ratios
     eps = fin.get("eps_ttm") or raw.get("eps_ttm")
 
+    # Operating margin = Operating Profit / Sales (yfinance-style fraction, e.g. 0.15)
+    sales_cr = fin.get("sales_cr")
+    operating_margins = None
+    if op_profit_cr is not None and sales_cr and sales_cr > 0:
+        operating_margins = op_profit_cr / sales_cr
+
+    # Revenue / earnings growth — latest full-year YoY from screener series.
+    def _yoy(series: list | None) -> float | None:
+        s = [v for v in (series or []) if v is not None]
+        if len(s) >= 2 and s[-2] and s[-2] != 0:
+            return (s[-1] - s[-2]) / abs(s[-2])
+        return None
+
+    revenue_growth = _yoy(fin.get("sales_series"))
+    earnings_growth = _yoy(fin.get("profit_series"))
+
     return {
         "longName": company_name,
         "shortName": company_name,
@@ -520,11 +536,12 @@ def build_yfinance_info_from_screener(
         "ebitda": ebitda,
         "freeCashflow": free_cashflow,
         "debtToEquity": debt_to_equity,
-        # Still not available from screener.in top-level info
+        # Computed from screener financial statements
+        "earningsGrowth": earnings_growth,
+        "revenueGrowth": revenue_growth,
+        "operatingMargins": operating_margins,
+        # Still not available from screener.in
         "totalCash": None,
-        "earningsGrowth": None,
-        "revenueGrowth": None,
-        "operatingMargins": None,
         "sector": raw.get("sector"),
         "industry": raw.get("industry"),
         "longBusinessSummary": None,
