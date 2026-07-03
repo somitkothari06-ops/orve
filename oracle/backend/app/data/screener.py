@@ -37,6 +37,11 @@ MIN_REQUEST_GAP_SECONDS = 2.0
 CACHE_TTL_HOURS = 6
 FAILURE_CACHE_TTL_MINUTES = 15  # retry sooner after a failure than after a success
 
+# Bump whenever the cached payload gains fields (financials_raw, sector, etc.).
+# A cached entry with an older/absent _schema is treated as stale and re-fetched,
+# so new fields populate immediately on deploy instead of waiting out the 6h TTL.
+_SCHEMA_VERSION = 3
+
 _last_request_at: float = 0.0
 _NO_CACHE = object()
 
@@ -60,6 +65,7 @@ class ScreenerResult:
 
     def to_dict(self) -> dict:
         return {
+            "_schema": _SCHEMA_VERSION,
             "promoter_holding_pct": self.promoter_holding_pct.to_dict(),
             "fii_holding_pct": self.fii_holding_pct.to_dict(),
             "dii_holding_pct": self.dii_holding_pct.to_dict(),
@@ -612,6 +618,10 @@ def _cache_get(ticker: str) -> dict | None | object:
         ttl = timedelta(minutes=FAILURE_CACHE_TTL_MINUTES) if row.payload is None else timedelta(hours=CACHE_TTL_HOURS)
         if age > ttl:
             return _NO_CACHE
+        # Stale schema (payload predates a field addition) — force a re-fetch so
+        # newer fields (financials_raw, sector, …) populate without waiting 6h.
+        if isinstance(row.payload, dict) and row.payload.get("_schema") != _SCHEMA_VERSION:
+            return _NO_CACHE
         return row.payload
     finally:
         session.close()
@@ -749,6 +759,26 @@ def get_screener_info(ticker: str) -> dict:
         )
     except Exception:
         return {}
+
+
+def patch_info_from_screener(ticker: str, info: dict) -> dict:
+    """Fill missing fields in a yfinance-style `info` dict from screener.in.
+
+    Only fills keys that are absent/falsy in `info` — never overwrites live
+    yfinance data. Mutates and returns `info`. No-op for non-Indian tickers or
+    when screener has nothing. This is the single resilience path shared by
+    /analyze, /peers and /macro so yfinance rate-limiting degrades gracefully.
+    """
+    if not ticker.upper().endswith((".NS", ".BO")):
+        return info
+    try:
+        screener_info = get_screener_info(ticker)
+        for k, v in screener_info.items():
+            if v is not None and not info.get(k):
+                info[k] = v
+    except Exception:
+        pass
+    return info
 
 
 def merge_screener_data(ds, result: ScreenerResult):

@@ -647,9 +647,13 @@ def peer_comparison(ticker: str):
         return cached
     try:
         stock = fetch_stock_data(ticker)
-        info = stock.info
-        if not info:
-            raise HTTPException(status_code=404, detail=f"No data for {ticker}")
+        info = stock.info or {}
+        # yfinance sector/industry is empty when rate-limited — patch from
+        # screener so the peer group can be matched at all.
+        from app.data.screener import patch_info_from_screener
+        info = patch_info_from_screener(ticker, info)
+        if not info.get("sector"):
+            raise HTTPException(status_code=404, detail=f"No sector data for {ticker}")
         result = build_peer_comparison(ticker, info)
         cache.set(key, result, TTL_PEERS)
         return result

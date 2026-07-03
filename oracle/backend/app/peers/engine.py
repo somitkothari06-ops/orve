@@ -318,9 +318,25 @@ def _resolve_peers(sector: str, industry: str, subject_ticker: str) -> list[str]
 
 
 def _fetch_peer_metrics(ticker: str) -> dict | None:
-    """Fetch all comparison metrics for one peer. Returns None on any failure."""
+    """Fetch all comparison metrics for one peer. Returns None on any failure.
+
+    Uses the shared curl_cffi session and falls back to screener.in when
+    yfinance returns nothing (rate-limited on Render), so a peer table renders
+    real numbers instead of collapsing to an empty list."""
     try:
-        info = yf.Ticker(ticker).info
+        try:
+            from app.data.fetch import _YF_SESSION
+            info = yf.Ticker(ticker, session=_YF_SESSION).info or {}
+        except Exception:
+            info = {}
+        if not (info.get("currentPrice") or info.get("regularMarketPrice")):
+            # yfinance empty — fall back to screener for .NS/.BO peers
+            if ticker.upper().endswith((".NS", ".BO")):
+                from app.data.screener import get_screener_info
+                screener_info = get_screener_info(ticker)
+                for k, v in screener_info.items():
+                    if v is not None and not info.get(k):
+                        info[k] = v
         name = info.get("shortName") or info.get("longName")
         price = info.get("currentPrice") or info.get("regularMarketPrice")
         if not name or not price:
