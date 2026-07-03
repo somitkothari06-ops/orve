@@ -290,7 +290,7 @@ function MarketBanner({ data }) {
 }
 
 function StockHeader({ data, ticker, active, loading, error, alerts = [] }) {
-  const up = data ? data.blended.upside_pct_base >= 0 : true;
+  const up = data ? (data.blended.upside_pct_base == null || data.blended.upside_pct_base >= 0) : true;
   const title = data ? data.company_name : loading ? "Loading..." : ticker;
   return (
     <motion.div className="stock-header"

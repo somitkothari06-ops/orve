@@ -251,6 +251,72 @@ def parse_company_name(soup: BeautifulSoup) -> str | None:
     return None
 
 
+# Sector/industry tags screener.in exposes in .company-links (unauthenticated).
+# The first match in this ordered list wins for sector; industry is the next tag.
+_SECTOR_TAGS = {
+    "financial services": "Financial Services",
+    "capital markets": "Financial Services",
+    "stockbroking": "Financial Services",
+    "nbfc": "Financial Services",
+    "insurance": "Financial Services",
+    "asset management": "Financial Services",
+    "bank": "Financial Services",
+    "technology": "Technology",
+    "information technology": "Technology",
+    "software": "Technology",
+    "consumer": "Consumer Cyclical",
+    "retail": "Consumer Cyclical",
+    "textile": "Consumer Cyclical",
+    "pharma": "Healthcare",
+    "pharmaceutical": "Healthcare",
+    "hospital": "Healthcare",
+    "energy": "Energy",
+    "oil": "Energy",
+    "gas": "Energy",
+    "chemicals": "Basic Materials",
+    "cement": "Basic Materials",
+    "metals": "Basic Materials",
+    "steel": "Basic Materials",
+    "auto": "Consumer Cyclical",
+    "automobile": "Consumer Cyclical",
+    "telecom": "Communication Services",
+    "media": "Communication Services",
+    "realty": "Real Estate",
+    "real estate": "Real Estate",
+    "infrastructure": "Industrials",
+    "engineering": "Industrials",
+    "power": "Utilities",
+    "utilities": "Utilities",
+    "fmcg": "Consumer Defensive",
+    "food": "Consumer Defensive",
+    "beverages": "Consumer Defensive",
+}
+
+
+def parse_sector_industry(soup: BeautifulSoup) -> tuple[str | None, str | None]:
+    """Extract sector and industry from screener.in .company-links tags.
+
+    Returns (sector, industry) where sector is normalised to yfinance-style
+    naming (e.g. 'Financial Services', 'Technology'). Both may be None.
+    """
+    tags = [
+        a.get_text(" ", strip=True)
+        for a in soup.select(".company-links a")
+        if a.get_text(strip=True)
+    ]
+    sector = None
+    industry = None
+    for tag in tags:
+        t = tag.lower()
+        for keyword, mapped in _SECTOR_TAGS.items():
+            if keyword in t:
+                if sector is None:
+                    sector = mapped
+                    industry = tag  # raw tag becomes industry label
+                break
+    return sector, industry
+
+
 def _parse_financial_table(soup: BeautifulSoup, section_id: str) -> dict[str, list[float | None]]:
     """Parse a screener.in financial table into a full time-series.
 
@@ -429,8 +495,8 @@ def build_yfinance_info_from_screener(
         "earningsGrowth": None,
         "revenueGrowth": None,
         "operatingMargins": None,
-        "sector": None,
-        "industry": None,
+        "sector": raw.get("sector"),
+        "industry": raw.get("industry"),
         "longBusinessSummary": None,
         "website": None,
         "fullTimeEmployees": None,
@@ -455,6 +521,11 @@ def _parse_page(html: str) -> ScreenerResult:
     fundamentals_raw = parse_top_ratios_extended(soup)
     financials_raw = parse_financials_raw(soup)
     company_name = parse_company_name(soup)
+    sector, industry = parse_sector_industry(soup)
+    if sector:
+        fundamentals_raw["sector"] = sector
+    if industry:
+        fundamentals_raw["industry"] = industry
     as_of = _period_label_to_date(latest_period) or date.today()
 
     def sh(key: str) -> Datum:

@@ -23,12 +23,12 @@ class BlendWeights:
 
 @dataclass
 class BlendedValue:
-    bear: float
-    base: float
-    bull: float
+    bear: float | None
+    base: float | None
+    bull: float | None
     current_price: float
-    upside_pct_base: float
-    margin_of_safety_pct: float
+    upside_pct_base: float | None
+    margin_of_safety_pct: float | None
     margin_of_safety_flag: bool
 
 
@@ -46,17 +46,27 @@ def blend_valuation(
     current_price: float,
 ) -> BlendedValue:
     mv = multiples.implied_value_per_share
+    if dcf_scenarios is None and mv is None:
+        # Neither DCF nor multiples available — return None values so the frontend
+        # shows "Insufficient data" rather than the misleading "0% upside / fairly valued"
+        # that current_price-as-fallback would produce.
+        return BlendedValue(
+            bear=None, base=None, bull=None,
+            current_price=current_price,
+            upside_pct_base=None, margin_of_safety_pct=None,
+            margin_of_safety_flag=False,
+        )
+
     if dcf_scenarios is None:
-        # DCF unavailable — fall back to multiples-only implied value, or price as placeholder
-        fallback = mv if mv is not None else current_price
-        bear, base, bull = fallback, fallback, fallback
+        # DCF unavailable but multiples available — use multiples only
+        bear, base, bull = mv, mv, mv
     else:
         bear = _blend_one(dcf_scenarios.bear.intrinsic_value_per_share, mv, weights)
         base = _blend_one(dcf_scenarios.base.intrinsic_value_per_share, mv, weights)
         bull = _blend_one(dcf_scenarios.bull.intrinsic_value_per_share, mv, weights)
 
-    upside_pct_base = (base - current_price) / current_price * 100
-    margin_of_safety_pct = (base - current_price) / base * 100 if base else 0.0
+    upside_pct_base = (base - current_price) / current_price * 100 if base is not None else None
+    margin_of_safety_pct = (base - current_price) / base * 100 if base else None
 
     return BlendedValue(
         bear=bear,
@@ -65,5 +75,5 @@ def blend_valuation(
         current_price=current_price,
         upside_pct_base=upside_pct_base,
         margin_of_safety_pct=margin_of_safety_pct,
-        margin_of_safety_flag=margin_of_safety_pct >= MARGIN_OF_SAFETY_THRESHOLD * 100,
+        margin_of_safety_flag=(margin_of_safety_pct or 0) >= MARGIN_OF_SAFETY_THRESHOLD * 100,
     )

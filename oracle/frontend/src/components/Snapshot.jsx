@@ -42,11 +42,11 @@ function buildNumbers(data) {
   const cs = curSym(data.currency);
   return {
     current_price: fmtCurrency(data.currency, data.current_price),
-    blended_fair_value: fmtCurrency(data.currency, data.blended.base, 0),
-    blended_bear: fmtCurrency(data.currency, data.blended.bear, 0),
-    blended_bull: fmtCurrency(data.currency, data.blended.bull, 0),
-    upside_downside_to_fair_value: fmtPct(data.blended.upside_pct_base),
-    margin_of_safety: fmtPct(data.blended.margin_of_safety_pct),
+    blended_fair_value: data.blended.base != null ? fmtCurrency(data.currency, data.blended.base, 0) : "—",
+    blended_bear: data.blended.bear != null ? fmtCurrency(data.currency, data.blended.bear, 0) : "—",
+    blended_bull: data.blended.bull != null ? fmtCurrency(data.currency, data.blended.bull, 0) : "—",
+    upside_downside_to_fair_value: data.blended.upside_pct_base != null ? fmtPct(data.blended.upside_pct_base) : "—",
+    margin_of_safety: data.blended.margin_of_safety_pct != null ? fmtPct(data.blended.margin_of_safety_pct) : "—",
     trailing_pe: fmtNum(f.trailing_pe),
     forward_pe_estimate: fmtNum(m.pe_historical_avg),
     trailing_eps: fmtNum(f.trailing_eps),
@@ -103,7 +103,9 @@ function computeRationale(data) {
   const shortName = company_name?.split(" ")[0] ?? data.ticker;
   const cs = curSym(currency);
 
-  if (blended.base > current_price) {
+  if (blended.base == null) {
+    points.push(`Insufficient data to compute a fair value for ${shortName} — financial statements unavailable from all sources.`);
+  } else if (blended.base > current_price) {
     points.push(`${shortName} trades at a ${fmtPct(Math.abs(blended.upside_pct_base))} discount to the blended fair value of ${cs}${fmtNum(blended.base, 0)}.`);
   } else {
     points.push(`${shortName} trades at a ${fmtPct(Math.abs(blended.upside_pct_base))} premium to the blended fair value of ${cs}${fmtNum(blended.base, 0)}.`);

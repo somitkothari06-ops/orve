@@ -11,6 +11,9 @@ import { motion } from "./motion";
 function ValueBar({ data }) {
     const { blended, current_price } = data;
     const currency = data.currency === "INR" ? "₹" : (data.currency || "₹");
+    if (blended.bear == null || blended.base == null || blended.bull == null) {
+        return (<div style={{ padding: "20px 0", color: "var(--ink-4)", fontSize: 13, fontStyle: "italic" }}>Valuation range unavailable — insufficient data</div>);
+    }
     const lo = Math.min(blended.bear, current_price);
     const hi = Math.max(blended.bull, current_price);
     // pad the ends so edge ticks/labels aren't clipped
@@ -71,15 +74,19 @@ export default function Overview({ data }) {
         <GlassCard>
           <Panel>
             <div className="serif" style={{ fontSize: 21, lineHeight: 1.5, color: "var(--ink-2)", fontWeight: 400 }}>
-              The blend values {data.company_name.split(" ")[0]} near{" "}
-              <span style={{ color: "var(--ink)", fontStyle: "italic" }}>{currency} {fmtNum(blended.base, 0)}</span> a share —{" "}
-              <span style={{ color: blended.upside_pct_base >= 0 ? "var(--up)" : "var(--down)" }}>
-                {blended.upside_pct_base >= 0 ? "above" : "below"} today's {currency} {fmtNum(current_price, 0)}
-              </span>{" "}
-              by {fmtPct(Math.abs(blended.upside_pct_base))}.
-              {blended.margin_of_safety_flag
-                ? " That clears the 40% margin-of-safety bar."
-                : ` Margin of safety sits at ${fmtPct(blended.margin_of_safety_pct)}, short of the 40% bar.`}
+              {blended.base != null ? (<>
+                The blend values {data.company_name.split(" ")[0]} near{" "}
+                <span style={{ color: "var(--ink)", fontStyle: "italic" }}>{currency} {fmtNum(blended.base, 0)}</span> a share —{" "}
+                <span style={{ color: blended.upside_pct_base >= 0 ? "var(--up)" : "var(--down)" }}>
+                  {blended.upside_pct_base >= 0 ? "above" : "below"} today's {currency} {fmtNum(current_price, 0)}
+                </span>{" "}
+                by {fmtPct(Math.abs(blended.upside_pct_base))}.
+                {blended.margin_of_safety_flag
+                  ? " That clears the 40% margin-of-safety bar."
+                  : ` Margin of safety sits at ${fmtPct(blended.margin_of_safety_pct)}, short of the 40% bar.`}
+              </>) : (
+                <>Insufficient data to compute a fair-value range for {data.company_name.split(" ")[0]}. Neither DCF (no usable cash-flow data) nor peer multiples could be calculated reliably.</>
+              )}
             </div>
             {data.is_financial_institution && (
               <p style={{ fontSize: 11.5, color: "var(--warn)", lineHeight: 1.6, marginTop: 10 }}>

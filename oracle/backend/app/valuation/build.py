@@ -77,6 +77,12 @@ def build_dcf_assumptions(
 
     if fcf0 is None:
         raise ValueError(f"No Free Cash Flow data available for {stock.ticker!r}")
+    if fcf0 < 0:
+        raise ValueError(
+            f"Negative FCF ({fcf0:,.0f}) for {stock.ticker!r} — "
+            "DCF is unreliable for companies burning cash or financial institutions "
+            "whose investing outflows reflect the business model, not capex"
+        )
 
     # ── Shares outstanding ───────────────────────────────────────────────────
     shares_outstanding = stock.info.get("sharesOutstanding")
