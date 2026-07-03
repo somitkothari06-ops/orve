@@ -7,6 +7,7 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from app.api.schemas import AnalyzeRequest, ManualEntryRequest, NarrativeRequest, ValuationRequest, WeightsInput
 from app.data.dataset import ingest_from_yfinance
