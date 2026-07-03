@@ -1,0 +1,237 @@
+import { motion } from "./motion";
+
+const VERDICT_CONFIG = {
+  BUY:   { color: "var(--up)",   bg: "rgba(34,197,94,0.10)",  label: "BUY"   },
+  WATCH: { color: "var(--warn)", bg: "rgba(251,191,36,0.10)", label: "WATCH" },
+  AVOID: { color: "var(--down)", bg: "rgba(239,68,68,0.10)",  label: "AVOID" },
+};
+
+const SIGNAL_COLOR = {
+  green:   "var(--up)",
+  neutral: "var(--ink-4)",
+  warn:    "var(--warn)",
+  red:     "var(--down)",
+};
+
+function ScoreRing({ score, size = 88, stroke = 7 }) {
+  if (score == null) return null;
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  const pct = Math.min(100, Math.max(0, score)) / 100;
+  const dashOffset = circ * (1 - pct);
+  const color = score >= 70 ? "var(--up)" : score >= 50 ? "var(--warn)" : "var(--down)";
+  return (
+    <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line)" strokeWidth={stroke} />
+      <circle
+        cx={size / 2} cy={size / 2} r={r} fill="none"
+        stroke={color} strokeWidth={stroke}
+        strokeDasharray={circ} strokeDashoffset={dashOffset}
+        strokeLinecap="round"
+        style={{ transition: "stroke-dashoffset 0.8s cubic-bezier(0.22,1,0.36,1)" }}
+      />
+      <text
+        x={size / 2} y={size / 2 + 1}
+        textAnchor="middle" dominantBaseline="middle"
+        style={{ transform: "rotate(90deg)", transformOrigin: `${size / 2}px ${size / 2}px`, fontSize: 20, fontWeight: 700, fill: color, fontFamily: "monospace" }}
+      >
+        {Math.round(score)}
+      </text>
+    </svg>
+  );
+}
+
+function PillarBar({ label, score, weight }) {
+  const color = score == null ? "var(--ink-4)" : score >= 70 ? "var(--up)" : score >= 50 ? "var(--warn)" : "var(--down)";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+      <div style={{ width: 62, fontSize: 11, color: "var(--ink-3)", letterSpacing: "0.06em" }}>{label}</div>
+      <div style={{ flex: 1, height: 5, background: "var(--line)", borderRadius: 3, overflow: "hidden" }}>
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: score != null ? `${score}%` : "0%" }}
+          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+          style={{ height: "100%", background: color, borderRadius: 3 }}
+        />
+      </div>
+      <div className="mono" style={{ width: 28, textAlign: "right", fontSize: 12, color, fontWeight: 600 }}>
+        {score != null ? Math.round(score) : "—"}
+      </div>
+      <div style={{ width: 30, fontSize: 10, color: "var(--ink-4)", textAlign: "right" }}>{weight}%</div>
+    </div>
+  );
+}
+
+function SignalList({ signals }) {
+  if (!signals || signals.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 8 }}>
+      {signals.map((s, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12, color: "var(--ink-3)" }}>
+          <span style={{ color: SIGNAL_COLOR[s.type] || "var(--ink-4)", marginTop: 1, flexShrink: 0 }}>
+            {s.type === "green" ? "✓" : s.type === "red" ? "✗" : s.type === "warn" ? "△" : "·"}
+          </span>
+          <span>{s.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HealthCheck({ check, i }) {
+  if (check.skipped) {
+    return (
+      <div style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", opacity: 0.45 }}>
+        <span style={{ fontSize: 12, color: "var(--ink-4)", width: 14, flexShrink: 0 }}>—</span>
+        <div>
+          <div style={{ fontSize: 12, color: "var(--ink-4)" }}>{check.name}</div>
+          <div style={{ fontSize: 11, color: "var(--ink-5)", marginTop: 2 }}>Data unavailable</div>
+        </div>
+      </div>
+    );
+  }
+  const color = check.passed ? "var(--up)" : "var(--down)";
+  return (
+    <div style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
+      <span className="mono" style={{ fontSize: 13, color, width: 14, flexShrink: 0, fontWeight: 700 }}>
+        {check.passed ? "✓" : "✗"}
+      </span>
+      <div>
+        <div style={{ fontSize: 12, color: "var(--ink-2)", fontWeight: 500 }}>{check.name}</div>
+        <div style={{ fontSize: 11, color: "var(--ink-4)", marginTop: 2 }}>{check.detail}</div>
+      </div>
+    </div>
+  );
+}
+
+function FlagRow({ text, type }) {
+  const color = type === "red" ? "var(--down)" : "var(--up)";
+  const icon  = type === "red" ? "⚠" : "✦";
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "7px 0", borderBottom: "1px solid var(--line)" }}>
+      <span style={{ color, fontSize: 13, flexShrink: 0 }}>{icon}</span>
+      <span style={{ fontSize: 12.5, color: "var(--ink-3)", lineHeight: 1.5 }}>{text}</span>
+    </div>
+  );
+}
+
+export default function Intelligence({ data }) {
+  const intel = data?.intelligence;
+
+  if (!intel || intel.orve_score == null) {
+    return (
+      <div style={{ padding: 32, color: "var(--ink-4)", fontSize: 13, fontStyle: "italic" }}>
+        Intelligence analysis unavailable for this stock.
+      </div>
+    );
+  }
+
+  const vc = VERDICT_CONFIG[intel.verdict] || VERDICT_CONFIG.WATCH;
+  const pillars = intel.pillars || {};
+  const health  = intel.financial_health || {};
+  const checks  = health.checks || [];
+  const redFlags   = intel.red_flags   || [];
+  const greenFlags = intel.green_flags || [];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+
+      {/* ── Hero: score + verdict ─────────────────────────────────── */}
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }}>
+        <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10, padding: "20px 24px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
+            <ScoreRing score={intel.orve_score} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 4 }}>ORVE SCORE</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 12, fontWeight: 700, letterSpacing: "0.12em",
+                    color: vc.color, background: vc.bg,
+                    padding: "3px 10px", borderRadius: 4, border: `1px solid ${vc.color}40`,
+                  }}
+                >
+                  {vc.label}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, color: "var(--ink-3)", lineHeight: 1.6 }}>
+                {intel.verdict === "BUY"
+                  ? "Fundamentals, value, and safety checks align. Worth a deeper look."
+                  : intel.verdict === "WATCH"
+                  ? "Some positives, but one or more pillars need attention before committing."
+                  : "Key risks identified. Proceed with significant caution or avoid entirely."}
+              </div>
+            </div>
+          </div>
+
+          {/* Pillar bars */}
+          <div style={{ marginTop: 20 }}>
+            <div style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-4)", marginBottom: 10 }}>PILLAR BREAKDOWN</div>
+            {Object.values(pillars).map((p) => (
+              <PillarBar key={p.label} label={p.label} score={p.score} weight={p.weight} />
+            ))}
+          </div>
+        </div>
+      </motion.div>
+
+      {/* ── Pillar signals ────────────────────────────────────────── */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+        {Object.values(pillars).map((p, idx) => {
+          const pillarColor = p.score == null ? "var(--ink-4)" : p.score >= 70 ? "var(--up)" : p.score >= 50 ? "var(--warn)" : "var(--down)";
+          return (
+            <motion.div
+              key={p.label}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25, delay: idx * 0.06 }}
+              style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "14px 16px" }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.1em", color: "var(--ink-3)" }}>{p.label.toUpperCase()}</div>
+                <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: pillarColor }}>{p.score != null ? Math.round(p.score) : "—"}</div>
+              </div>
+              <SignalList signals={p.signals} />
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* ── Red / Green flags ─────────────────────────────────────── */}
+      {(redFlags.length > 0 || greenFlags.length > 0) && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.2 }}>
+          <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+            <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 12 }}>KEY SIGNALS</div>
+            {redFlags.map((f, i) => <FlagRow key={`r${i}`} text={f} type="red" />)}
+            {greenFlags.map((f, i) => <FlagRow key={`g${i}`} text={f} type="green" />)}
+          </div>
+        </motion.div>
+      )}
+
+      {/* ── Financial Health Check ────────────────────────────────── */}
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.28 }}>
+        <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+            <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>FINANCIAL HEALTH CHECK</div>
+            <div className="mono" style={{ fontSize: 13, color: "var(--ink-2)" }}>
+              {health.score ?? "—"} / {health.max ?? "—"}
+              <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 4 }}>pts</span>
+            </div>
+          </div>
+          {checks.map((c, i) => <HealthCheck key={i} check={c} i={i} />)}
+          <div style={{ marginTop: 12, fontSize: 11, color: "var(--ink-5)", lineHeight: 1.6 }}>
+            Adapted from the Piotroski F-Score framework. Checks are derived from screener.in financial data.
+            A higher score (7-9) indicates strong financial health; below 4 warrants caution.
+          </div>
+        </div>
+      </motion.div>
+
+      {/* ── Disclaimer ───────────────────────────────────────────── */}
+      <div style={{ fontSize: 11, color: "var(--ink-5)", lineHeight: 1.7, padding: "0 4px" }}>
+        The ORVE Score is a quantitative filter, not investment advice. It helps you identify candidates worth
+        researching deeper — not final buy/sell decisions. Always verify with your own due diligence.
+      </div>
+
+    </div>
+  );
+}

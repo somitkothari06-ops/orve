@@ -40,7 +40,7 @@ FAILURE_CACHE_TTL_MINUTES = 15  # retry sooner after a failure than after a succ
 # Bump whenever the cached payload gains fields (financials_raw, sector, etc.).
 # A cached entry with an older/absent _schema is treated as stale and re-fetched,
 # so new fields populate immediately on deploy instead of waiting out the 6h TTL.
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 
 _last_request_at: float = 0.0
 _NO_CACHE = object()
@@ -429,8 +429,9 @@ def parse_financials_raw(soup: BeautifulSoup) -> dict:
         "period_labels":  pl.get("") or cf.get("") or [],
         "sales_series":   sales_s or [],
         "profit_series":  profit_s or [],
-        "cfo_series":     cfo_s or [],
-        "cfi_series":     cfi_s or [],
+        "cfo_series":        cfo_s or [],
+        "cfi_series":        cfi_s or [],
+        "borrowings_series": _series_values(bs, "Borrowings") or [],
     }
 
 

@@ -477,6 +477,39 @@ export default function Snapshot({ data, onSeeDetails }) {
         </motion.div>
       )}
 
+      {/* ORVE Score badge */}
+      {data.intelligence?.orve_score != null && (() => {
+        const score = data.intelligence.orve_score;
+        const verdict = data.intelligence.verdict;
+        const scoreColor = score >= 70 ? "var(--up)" : score >= 50 ? "var(--warn)" : "var(--down)";
+        const verdictBg  = score >= 70 ? "rgba(34,197,94,0.10)" : score >= 50 ? "rgba(251,191,36,0.10)" : "rgba(239,68,68,0.10)";
+        return (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.05 }}
+            style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 12,
+              padding: "10px 16px", background: verdictBg, border: `1px solid ${scoreColor}30`,
+              borderRadius: "var(--radius)", fontSize: 12 }}>
+            <Brain size={14} style={{ color: scoreColor, flexShrink: 0 }} />
+            <span style={{ fontSize: 11, color: "var(--ink-4)", letterSpacing: "0.08em" }}>ORVE SCORE</span>
+            <span className="mono" style={{ fontSize: 16, fontWeight: 700, color: scoreColor }}>{Math.round(score)}</span>
+            <span style={{ padding: "2px 9px", borderRadius: 999, background: `${scoreColor}22`,
+              border: `1px solid ${scoreColor}55`, color: scoreColor, fontSize: 11, fontWeight: 700,
+              letterSpacing: "0.1em" }}>{verdict}</span>
+            <span style={{ color: "var(--ink-4)", fontSize: 11.5 }}>
+              {verdict === "BUY" ? "Fundamentals and value align — worth a closer look."
+               : verdict === "WATCH" ? "Mixed signals — some strengths, check the Intelligence tab."
+               : "Key risks identified — review the Intelligence tab before proceeding."}
+            </span>
+            <span style={{ marginLeft: "auto", fontSize: 11, color: scoreColor, cursor: "pointer", textDecoration: "underline" }}
+              onClick={() => window.dispatchEvent(new CustomEvent("orve:switch-tab", { detail: "Intelligence" }))}>
+              Full breakdown →
+            </span>
+          </motion.div>
+        );
+      })()}
+
       <TiltCard interactive tiltAmount={4} mode="machina" style={{ gridArea: "signals", padding: 20 }}>
         <div className="eyebrow" style={{ marginBottom: 14 }}>Signal board</div>
         <div className="signal-grid">

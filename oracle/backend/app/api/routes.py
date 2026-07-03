@@ -151,6 +151,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     #    This is critical for financial institutions where DCF is excluded — without
     #    screener-patched info, multiples also return null and the blend is fully empty.
     _screener_fin = None
+    _screener_sr = None
     if ticker.upper().endswith((".NS", ".BO")):
         try:
             from app.data.screener import scrape_screener, build_yfinance_info_from_screener
@@ -158,6 +159,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
             # Stale cache entries may lack financials_raw — force live re-fetch
             if not _sr.fetch_failed and (_sr.financials_raw is None or _sr.fundamentals_raw is None):
                 _sr = scrape_screener(ticker, use_cache=False)
+            _screener_sr = _sr
             if not _sr.fetch_failed:
                 if _sr.financials_raw:
                     _screener_fin = _sr.financials_raw
@@ -249,7 +251,7 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         price_chart = []
 
     primary_method = ROUTER_MAP[archetype]["primary"]
-    return {
+    result = {
         "ticker": stock.ticker,
         "company_name": stock.info.get("longName", stock.ticker),
         "currency": stock.info.get("currency") or ("INR" if stock.ticker.upper().endswith((".NS", ".BO")) else None),
@@ -295,6 +297,17 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
             "city": stock.info.get("city"),
         },
     }
+    result["intelligence"] = _compute_intelligence(result, _screener_sr)
+    return result
+
+
+def _compute_intelligence(analysis: dict, screener_result) -> dict:
+    try:
+        from app.intelligence.score import compute_orve_score
+        return compute_orve_score(analysis, screener_result)
+    except Exception as _e:
+        logger.warning("Intelligence scoring failed: %s", _e)
+        return {"orve_score": None, "verdict": None, "pillars": {}, "financial_health": {}, "red_flags": [], "green_flags": []}
 
 
 @router.get("/analyze")

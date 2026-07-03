@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Gauge, Target, BarChart3, Scale, Settings2, LineChart, BookOpenText, Layers,
-  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell,
+  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers } from "./api";
@@ -21,6 +21,7 @@ import Watchlist, { WatchlistStar } from "./components/Watchlist";
 import Portfolio from "./components/Portfolio";
 import Options from "./components/Options";
 import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
+import Intelligence from "./components/Intelligence";
 import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, SPRING } from "./design-system";
 
 
@@ -31,6 +32,7 @@ function curSym(currency) {
 
 const NAV = [
   { key: "Snapshot", label: "Snapshot", icon: Gauge },
+  { key: "Intelligence", label: "Intelligence", icon: Brain },
   { key: "Range", label: "Range", icon: Target },
   { key: "Fundamentals", label: "Fundamentals", icon: BarChart3 },
   { key: "Trends", label: "Trends", icon: LineChart },
@@ -365,6 +367,13 @@ export default function TerminalView() {
     const id = setInterval(pollAlerts, 30_000);
     return () => clearInterval(id);
   }, []);
+
+  // Allow child components to switch tabs via custom event
+  useEffect(() => {
+    const handler = (e) => setActive(e.detail);
+    window.addEventListener("orve:switch-tab", handler);
+    return () => window.removeEventListener("orve:switch-tab", handler);
+  }, []);
   const [error, setError] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [dockHover, setDockHover] = useState(null);
@@ -375,7 +384,7 @@ export default function TerminalView() {
   // Seeded from localStorage so recent tickers survive page reloads.
   // Bump the version suffix whenever the analyze response shape changes so
   // stale entries from an older deploy are dropped instead of rendered.
-  const LS_CACHE_KEY = "orve_ticker_cache_v3";
+  const LS_CACHE_KEY = "orve_ticker_cache_v4";
   const LS_MAX = 5; // keep the 5 most-recently-used tickers
   const LS_TTL_MS = 6 * 60 * 60 * 1000; // 6h — re-fetch anything older
   const tickerCache = useRef((() => {
@@ -392,6 +401,7 @@ export default function TerminalView() {
       // the screener financials fields — EPS/EBITDA/debt/enterprise value).
       localStorage.removeItem("orve_ticker_cache_v1");
       localStorage.removeItem("orve_ticker_cache_v2");
+      localStorage.removeItem("orve_ticker_cache_v3");
     } catch { /* corrupt storage — start fresh */ }
     return new Map();
   })());
@@ -654,6 +664,7 @@ export default function TerminalView() {
             <PageTransition key={active} mode="kinetic">
               <StaggerSet stagger={0.04}>
                 {active === "Snapshot" && <Snapshot data={data} onSeeDetails={() => setActive("Workbench")} />}
+                {active === "Intelligence" && <Intelligence data={data} />}
                 {active === "Range" && <Overview data={data} />}
                 {active === "Fundamentals" && <Fundamentals data={data} />}
                 {active === "Workbench" && <Valuation ticker={data.ticker} />}
