@@ -223,9 +223,10 @@ export default function Valuation({ ticker }) {
   const [narrativeError, setNarrativeError] = useState(null);
   const [showSliders, setShowSliders] = useState(false);
   const debounce = useRef(null);
+  const wbRef = useRef(null);
 
   function withMethod(next) {
-    const method = wb?.router?.primary_method || primaryMethod;
+    const method = wbRef.current?.router?.primary_method || primaryMethod;
     const sliders = SLIDERS_BY_METHOD[method] || SLIDERS_FALLBACK;
     const relevant = {};
     for (const cfg of sliders) {
@@ -239,6 +240,7 @@ export default function Valuation({ ticker }) {
     setError(null);
     try {
       const d = await getValuation(ticker);
+      wbRef.current = d;
       setWb(d);
       const method = d.router?.primary_method || "dcf";
       setPrimaryMethod(method);
@@ -279,6 +281,7 @@ export default function Valuation({ ticker }) {
       debounce.current = setTimeout(async () => {
         try {
           const d = await recomputeValuation(ticker, withMethod(next));
+          wbRef.current = d;
           setWb(d);
         } catch (e) {
           setError(e?.response?.data?.detail || e.message);
@@ -366,7 +369,7 @@ export default function Valuation({ ticker }) {
 
   if (!wb) return null;
 
-  const cur = wb.currency || "\u20B9";
+  const cur = wb.currency === "INR" ? "\u20B9" : (wb.currency || "\u20B9");
   const price = wb.current_price || null;
   const primary = wb.primary;
   const cross = wb.cross_check;
