@@ -55,6 +55,8 @@ class ScreenerResult:
     # Fundamentals parsed from #top-ratios — used as yfinance info fallback
     fundamentals_raw: dict | None = None
     company_name: str | None = None
+    # Financial statements from #profit-loss / #balance-sheet / #cash-flow
+    financials_raw: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +70,7 @@ class ScreenerResult:
             "fetch_failed_reason": self.fetch_failed_reason,
             "fundamentals_raw": self.fundamentals_raw,
             "company_name": self.company_name,
+            "financials_raw": self.financials_raw,
         }
 
 
@@ -248,19 +251,132 @@ def parse_company_name(soup: BeautifulSoup) -> str | None:
     return None
 
 
-def build_yfinance_info_from_screener(raw: dict, company_name: str | None) -> dict:
+def _parse_financial_table(soup: BeautifulSoup, section_id: str) -> dict[str, float | None]:
+    """Parse the latest-year column from a screener.in financial table.
+
+    Returns {row_label_cleaned: value_in_crore} for the most recent period.
+    Values are raw Crore figures (the unit screener.in uses). Returns {} on
+    any parse failure so callers always get a dict they can .get() safely.
+    """
+    section = soup.select_one(section_id)
+    if section is None:
+        return {}
+    table = section.select_one("table")
+    if table is None:
+        return {}
+
+    out: dict[str, float | None] = {}
+    for tr in table.select("tr"):
+        cells = [td.get_text(" ", strip=True) for td in tr.select("td,th")]
+        if len(cells) < 2:
+            continue
+        label = _strip_expand_marker(cells[0]).rstrip("+").strip()
+        if not label:
+            continue
+        # Last cell is the most recent period
+        val = _to_float(cells[-1])
+        out[label] = val
+    return out
+
+
+def parse_financials_raw(soup: BeautifulSoup) -> dict:
+    """Extract latest-year figures from P&L, balance sheet, and cash flow tables.
+
+    All monetary values are in ₹ Crore (screener.in's native unit). Returns a
+    flat dict with clearly named keys; absent rows produce None values.
+    """
+    pl = _parse_financial_table(soup, "#profit-loss")
+    bs = _parse_financial_table(soup, "#balance-sheet")
+    cf = _parse_financial_table(soup, "#cash-flow")
+
+    def cr(d: dict, *keys: str) -> float | None:
+        for k in keys:
+            v = d.get(k)
+            if v is not None:
+                return v
+        return None
+
+    return {
+        # P&L
+        "sales_cr":            cr(pl, "Sales"),
+        "operating_profit_cr": cr(pl, "Operating Profit"),
+        "net_profit_cr":       cr(pl, "Net Profit", "Profit after tax"),
+        "interest_cr":         cr(pl, "Interest"),
+        "depreciation_cr":     cr(pl, "Depreciation"),
+        "eps_ttm":             cr(pl, "EPS in Rs"),
+        # Balance sheet
+        "borrowings_cr":       cr(bs, "Borrowings"),
+        "equity_capital_cr":   cr(bs, "Equity Capital"),
+        "reserves_cr":         cr(bs, "Reserves"),
+        "investments_cr":      cr(bs, "Investments"),
+        # Cash flow
+        "cfo_cr":              cr(cf, "Cash from Operating Activity"),
+        "cfi_cr":              cr(cf, "Cash from Investing Activity"),
+        "cff_cr":              cr(cf, "Cash from Financing Activity"),
+    }
+
+
+def build_yfinance_info_from_screener(
+    raw: dict, company_name: str | None, fin: dict | None = None
+) -> dict:
     """Convert screener.in parsed ratios into a dict shaped like yfinance info.
 
-    Only fills fields screener.in actually provides; leaves everything else None
-    so callers can safely .get() them without assuming a fabricated value.
+    `raw` is the top-ratios dict (from parse_top_ratios_extended).
+    `fin` is the optional financials dict (from parse_financials_raw) — when
+    provided it fills totalDebt, ebitda, freeCashflow etc. that yfinance
+    normally supplies but is rate-limited from giving on Render's shared IPs.
+
+    All monetary values yfinance returns are in the stock's native currency
+    (INR for .NS) in plain rupees (not crore). screener.in stores them in
+    Crore, so we multiply by 1e7.
     """
+    CR = 1e7  # crore → rupees
+
     price = raw.get("current_price")
     market_cap_cr = raw.get("market_cap_cr")
-    market_cap = market_cap_cr * 1e7 if market_cap_cr else None   # Cr → ₹
+    market_cap = market_cap_cr * CR if market_cap_cr else None
     shares = (market_cap / price) if (market_cap and price and price > 0) else None
 
     roe_pct = raw.get("roe_pct")
     div_yield_pct = raw.get("dividend_yield_pct")
+
+    # Pull from financial statements when available
+    fin = fin or {}
+    borrowings_cr  = fin.get("borrowings_cr")
+    op_profit_cr   = fin.get("operating_profit_cr")
+    interest_cr    = fin.get("interest_cr")
+    depreciation_cr = fin.get("depreciation_cr")
+    net_profit_cr  = fin.get("net_profit_cr")
+    cfo_cr         = fin.get("cfo_cr")
+    cfi_cr         = fin.get("cfi_cr")
+    equity_cap_cr  = fin.get("equity_capital_cr")
+    reserves_cr    = fin.get("reserves_cr")
+
+    # EBITDA = Operating Profit + Depreciation (screener's OPM already nets interest)
+    ebitda = None
+    if op_profit_cr is not None and depreciation_cr is not None:
+        ebitda = (op_profit_cr + depreciation_cr) * CR
+
+    # Total debt = borrowings (screener's "Borrowings" row is total debt)
+    total_debt = borrowings_cr * CR if borrowings_cr is not None else None
+
+    # Free cash flow = CFO + CFI (investing is negative, so this is FCF)
+    free_cashflow = None
+    if cfo_cr is not None and cfi_cr is not None:
+        free_cashflow = (cfo_cr + cfi_cr) * CR
+
+    # Book equity = equity capital + reserves
+    book_equity_cr = None
+    if equity_cap_cr is not None and reserves_cr is not None:
+        book_equity_cr = equity_cap_cr + reserves_cr
+
+    # Debt-to-equity ratio
+    debt_to_equity = None
+    if borrowings_cr is not None and book_equity_cr and book_equity_cr > 0:
+        debt_to_equity = (borrowings_cr / book_equity_cr) * 100  # yfinance gives this as %, e.g. 45.3
+
+    # EPS: prefer financials table (annual EPS in Rs), fall back to top-ratios
+    eps = fin.get("eps_ttm") or raw.get("eps_ttm")
 
     return {
         "longName": company_name,
@@ -273,19 +389,21 @@ def build_yfinance_info_from_screener(raw: dict, company_name: str | None) -> di
         "sharesOutstanding": round(shares) if shares else None,
         "trailingPE": raw.get("pe"),
         "bookValue": raw.get("book_value"),
-        "trailingEps": raw.get("eps_ttm"),
+        "trailingEps": eps,
         "returnOnEquity": roe_pct / 100 if roe_pct is not None else None,
         "fiftyTwoWeekHigh": raw.get("52w_high"),
         "fiftyTwoWeekLow": raw.get("52w_low"),
         "dividendYield": div_yield_pct / 100 if div_yield_pct is not None else None,
         "country": "India",
-        # Fields screener.in doesn't provide — stay None
-        "totalDebt": None,
+        # Now populated from financial statements
+        "totalDebt": total_debt,
+        "ebitda": ebitda,
+        "freeCashflow": free_cashflow,
+        "debtToEquity": debt_to_equity,
+        # Still not available from screener.in top-level info
         "totalCash": None,
-        "ebitda": None,
         "earningsGrowth": None,
         "revenueGrowth": None,
-        "debtToEquity": None,
         "operatingMargins": None,
         "sector": None,
         "industry": None,
@@ -311,6 +429,7 @@ def _parse_page(html: str) -> ScreenerResult:
     shareholding, latest_period = parse_shareholding_table(soup)
     ratios = parse_top_ratios(soup)
     fundamentals_raw = parse_top_ratios_extended(soup)
+    financials_raw = parse_financials_raw(soup)
     company_name = parse_company_name(soup)
     as_of = _period_label_to_date(latest_period) or date.today()
 
@@ -336,6 +455,7 @@ def _parse_page(html: str) -> ScreenerResult:
         fetch_failed=False,
         fundamentals_raw=fundamentals_raw,
         company_name=company_name,
+        financials_raw=financials_raw,
     )
 
 
@@ -404,6 +524,7 @@ def _result_from_cached_dict(d: dict) -> ScreenerResult:
         shareholding_as_of=None, fetch_failed=False,
         fundamentals_raw=d.get("fundamentals_raw"),
         company_name=d.get("company_name"),
+        financials_raw=d.get("financials_raw"),
     )
 
 
@@ -498,13 +619,15 @@ def get_screener_info(ticker: str) -> dict:
     """
     try:
         result = scrape_screener(ticker)
-        # Old DB cache entries pre-date the fundamentals_raw field — force a
-        # live re-fetch so the fallback actually fires for stale cache rows.
-        if not result.fetch_failed and result.fundamentals_raw is None:
+        # Old DB cache entries may lack fundamentals_raw or financials_raw —
+        # force a live re-fetch so both fields are populated.
+        if not result.fetch_failed and (result.fundamentals_raw is None or result.financials_raw is None):
             result = scrape_screener(ticker, use_cache=False)
         if result.fetch_failed or not result.fundamentals_raw:
             return {}
-        return build_yfinance_info_from_screener(result.fundamentals_raw, result.company_name)
+        return build_yfinance_info_from_screener(
+            result.fundamentals_raw, result.company_name, result.financials_raw
+        )
     except Exception:
         return {}
 
