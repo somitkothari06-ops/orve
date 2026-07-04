@@ -317,6 +317,7 @@ def build_workbench(ds: CompanyDataset, assumptions: dict | None = None) -> dict
     decision = route(
         ds.sector, ds.industry, ds.is_loss_maker, n_segments=max(1, n_segments),
         override=Archetype(override_archetype) if override_archetype else None,
+        ticker=getattr(ds, "ticker", None),
     )
 
     primary_name = decision.primary_method

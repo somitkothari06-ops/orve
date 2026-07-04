@@ -197,7 +197,22 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     # NBFC. The Phase 2 workbench already gates DCF off for these; this older
     # blended-snapshot pipeline must refuse the same way rather than present
     # a confident-looking wrong number (caught testing Tata Capital, an NBFC).
-    archetype, archetype_reason = classify(stock.info.get("sector"), stock.info.get("industry"), is_loss_maker=False)
+    # Derive is_loss_maker from actual financials: net income AND operating cash flow
+    # A recently-profitable stock (Suzlon, Zomato) may have positive net income but
+    # still be misclassified — only mark True if clearly negative on both dimensions
+    _net_income = stock.info.get("netIncomeToCommon") or stock.info.get("netIncome")
+    _op_cf = stock.info.get("operatingCashflow") or stock.info.get("freeCashflow")
+    _trailing_eps = stock.info.get("trailingEps")
+    _is_loss_maker = (
+        (_net_income is not None and _net_income < 0) and
+        (_trailing_eps is None or _trailing_eps < 0)
+    )
+    archetype, archetype_reason = classify(
+        stock.info.get("sector"),
+        stock.info.get("industry"),
+        is_loss_maker=_is_loss_maker,
+        ticker=stock.ticker,
+    )
     is_financial_institution = archetype == Archetype.BANK
     dcf_excluded_reason = (
         "DCF excluded from the blend — financial institutions' cash flow doesn't reflect "

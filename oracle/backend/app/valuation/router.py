@@ -69,8 +69,28 @@ _LENDER_INDUSTRY_KEYWORDS = (
     "asset management", "insurance", "mortgage", "shadow",
 )
 
+# Known conglomerates that yfinance sector/industry can't auto-detect reliably
+_CONGLOMERATE_TICKERS = {
+    "RELIANCE.NS", "RELIANCE.BO",
+    "ADANIENT.NS", "ADANIENT.BO",
+    "ADANIPORTS.NS", "ADANIPORTS.BO",
+    "ITC.NS", "ITC.BO",
+    "TATAMOTORS.NS", "TATAMOTORS.BO",
+    "TATAPOWER.NS", "TATAPOWER.BO",
+    "MAHINDRA.NS", "M&M.NS", "M&M.BO",
+    "BAJAJ-AUTO.NS", "BAJAJFINSV.NS", "BAJAJFINSV.BO",
+    "LARSENTOUBRO.NS", "LT.NS", "LT.BO",
+}
 
-def classify(sector: str | None, industry: str | None, is_loss_maker: bool, n_segments: int = 1) -> tuple[Archetype, str]:
+# Fintech / new-age platforms: EV/Sales is more honest than DCF or EV/EBITDA
+_FINTECH_PLATFORM_KEYWORDS = (
+    "fintech", "payments", "digital payment", "buy now pay later",
+    "e-commerce", "online marketplace", "internet retail",
+)
+
+
+def classify(sector: str | None, industry: str | None, is_loss_maker: bool,
+             n_segments: int = 1, ticker: str | None = None) -> tuple[Archetype, str]:
     """Deterministic default classification. Order matters: bank/financial
     before loss-maker (a loss-making lender is still valued on P/B), segments
     before the single-business fallback.
@@ -82,16 +102,35 @@ def classify(sector: str | None, industry: str | None, is_loss_maker: bool, n_se
     equally meaningless for an NBFC as for a bank."""
     s = (sector or "").lower()
     ind = (industry or "").lower()
+    t = (ticker or "").upper()
 
+    # 1. Financial institutions — always P/B × RoE regardless of profitability
     is_financial_institution = "financial" in s and (any(k in ind for k in _LENDER_INDUSTRY_KEYWORDS) or ind == "")
     if is_financial_institution:
         return Archetype.BANK, "financial institution (bank/NBFC/insurer/asset manager) — EV is meaningless; valued on P/B × RoE"
+
+    # 2. User-defined multi-segment override
     if n_segments and n_segments > 1:
         return Archetype.MULTI_SEGMENT, f"user defined {n_segments} segments — valued sum-of-the-parts"
+
+    # 3. Known conglomerates — force SOTP, yfinance sector alone can't detect these
+    if t in _CONGLOMERATE_TICKERS or "conglomerate" in ind:
+        return Archetype.MULTI_SEGMENT, "known conglomerate — EV/EBITDA and DCF both distort; valued sum-of-the-parts"
+
+    # 4. Loss-makers — DCF and trailing-PE are meaningless on negative earnings
     if is_loss_maker:
         return Archetype.LOSS_MAKER, "negative profit / no positive FCF — DCF and trailing-PE do not apply"
+
+    # 5. Capital-intensive annuity businesses (energy, utilities, infra)
     if s in {"utilities", "energy"} or any(k in ind for k in ["power", "renewable", "utilit", "infrastructure", "oil & gas"]):
         return Archetype.ANNUITY_INFRA, "capital-intensive annuity — valued on EV/EBITDA with a reverse-DCF cross-check"
+
+    # 6. High-quality franchise businesses — market values these on peer P/E, not DCF
+    if any(k in ind for k in ["consumer defensive", "tobacco", "beverage", "household", "personal products",
+                               "information technology", "software", "it services", "outsourcing"]):
+        return Archetype.FRANCHISE, "franchise business with stable margins — valued on peer P/E with DCF cross-check"
+
+    # 7. Default: single profitable business on DCF
     return Archetype.SINGLE_BUSINESS, "single profitable business — valued on DCF with multiples cross-check"
 
 
@@ -119,13 +158,14 @@ def route(
     is_loss_maker: bool,
     n_segments: int = 1,
     override: Archetype | None = None,
+    ticker: str | None = None,
 ) -> RouterDecision:
     """Classify (or accept an override) and produce the routing decision."""
     if override is not None:
         archetype = override
         reason = "archetype overridden by user/LLM"
     else:
-        archetype, reason = classify(sector, industry, is_loss_maker, n_segments)
+        archetype, reason = classify(sector, industry, is_loss_maker, n_segments, ticker=ticker)
 
     mapping = ROUTER_MAP[archetype]
     return RouterDecision(
