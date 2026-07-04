@@ -1495,6 +1495,13 @@ def get_concall_summaries(ticker: str):
     from app.db.models import ConcallSummary
     session = get_session()
     try:
+        # Purge stale entries that still point to old broken BSE AttachLive URLs
+        session.query(ConcallSummary).filter(
+            ConcallSummary.ticker == ticker,
+            ConcallSummary.pdf_url.like("%bseindia.com/xml-data%"),
+        ).delete(synchronize_session=False)
+        session.commit()
+
         rows = (
             session.query(ConcallSummary)
             .filter_by(ticker=ticker)
@@ -1509,7 +1516,9 @@ def get_concall_summaries(ticker: str):
                     "id": r.id,
                     "quarter": r.quarter,
                     "date": r.doc_date,
+                    "doc_date": r.doc_date,
                     "subject": r.doc_subject,
+                    "doc_subject": r.doc_subject,
                     "pdf_url": r.pdf_url,
                     "summary": r.summary_json,
                     "fetched_at": r.fetched_at.isoformat() if r.fetched_at else None,

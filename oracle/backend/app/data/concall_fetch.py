@@ -38,48 +38,55 @@ def _is_concall(subject: str) -> bool:
 
 # ── BSE lookup ────────────────────────────────────────────────────────────
 
-_BSE_SEGMENTS = [
-    "Equity&status=Active",
-    "Equity&status=Delisted",  # some active stocks show as delisted on BSE
-    "MF&status=Active",        # not needed but harmless
-]
-_BSE_EQUITY_QUERIES = [
-    "segment=Equity&status=Active",
-    "segment=Equity&status=Suspended",
-    "segment=SME&status=Active",
-    "segment=Equity&status=Active&Group=T",   # T2T segment
-    "segment=Equity&status=Active&Group=XT",  # XT group
-]
+# In-process cache: {symbol -> scrip_code} populated on first call, reused for all subsequent
+_BSE_CODE_CACHE: dict[str, str] = {}
+_BSE_CACHE_LOADED = False
+
+def _load_bse_code_cache() -> bool:
+    """Fetch the full BSE equity list once and cache symbol→scrip_code mapping."""
+    global _BSE_CACHE_LOADED
+    if _BSE_CACHE_LOADED:
+        return True
+    try:
+        from curl_cffi.requests import Session as CurlSession
+        s = CurlSession(impersonate="chrome")
+        # Single call — no segment filter, returns all ~5000 active equities + SME
+        for url in [
+            "https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&segment=Equity&status=Active&scripname=",
+            "https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&segment=SME&status=Active&scripname=",
+        ]:
+            r = s.get(url, timeout=12, headers={"Referer": "https://www.bseindia.com/"})
+            if r.status_code == 200:
+                for item in r.json():
+                    sid = (item.get("scrip_id") or "").upper()
+                    code = str(item.get("SCRIP_CD") or "")
+                    if sid and code:
+                        _BSE_CODE_CACHE[sid] = code
+        _BSE_CACHE_LOADED = bool(_BSE_CODE_CACHE)
+        logger.info("BSE code cache loaded: %d symbols", len(_BSE_CODE_CACHE))
+        return _BSE_CACHE_LOADED
+    except Exception as e:
+        logger.warning("BSE cache load failed: %s", e)
+        return False
+
 
 def _bse_code_for_symbol(symbol: str) -> tuple[str | None, str]:
     """Look up BSE scrip code for a bare NSE symbol.
 
-    Returns (scrip_code, status) where status is one of:
-      'found'       — matched successfully
-      'not_found'   — symbol not on BSE (SME-only or different exchange)
-      'api_error'   — BSE API unreachable, not the user's fault
+    Returns (scrip_code, status): 'found' | 'not_found' | 'api_error'
     """
-    try:
-        from curl_cffi.requests import Session as CurlSession
-        s = CurlSession(impersonate="chrome")
-        sym_upper = symbol.upper()
-
-        for query in _BSE_EQUITY_QUERIES:
-            url = f"https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&{query}&scripname="
-            try:
-                r = s.get(url, timeout=8, headers={"Referer": "https://www.bseindia.com/"})
-                if r.status_code != 200:
-                    continue
-                for item in r.json():
-                    if (item.get("scrip_id") or "").upper() == sym_upper:
-                        return str(item["SCRIP_CD"]), "found"
-            except Exception:
-                continue
-
-        return None, "not_found"
-    except Exception as e:
-        logger.warning("BSE code lookup error for %s: %s", symbol, e)
+    sym_upper = symbol.upper()
+    # Fast path: already in cache
+    if sym_upper in _BSE_CODE_CACHE:
+        return _BSE_CODE_CACHE[sym_upper], "found"
+    # Load cache if not yet done
+    loaded = _load_bse_code_cache()
+    if not loaded:
         return None, "api_error"
+    code = _BSE_CODE_CACHE.get(sym_upper)
+    if code:
+        return code, "found"
+    return None, "not_found"
 
 
 def _fetch_bse_filings(scrip_code: str) -> list[dict]:
