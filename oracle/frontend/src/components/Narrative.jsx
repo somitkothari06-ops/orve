@@ -197,7 +197,7 @@ function ConcallCard({ summary }) {
             color: "#63b3ed", textDecoration: "none",
           }}
         >
-          <ExternalLink size={12} /> View filing on BSE
+          <ExternalLink size={12} /> View on NSE
         </a>
       )}
 

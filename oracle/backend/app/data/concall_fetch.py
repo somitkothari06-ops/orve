@@ -102,8 +102,8 @@ def _fetch_bse_filings(scrip_code: str) -> list[dict]:
     return []
 
 
-def _bse_announcement_url(news_id: str) -> str:
-    return f"https://www.bseindia.com/corporates/ann.html?newsid={news_id}"
+def _nse_announcements_url(symbol: str) -> str:
+    return f"https://www.nseindia.com/get-quotes/equity?symbol={symbol}"
 
 
 # ── NSE fallback ──────────────────────────────────────────────────────────
@@ -191,8 +191,8 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> dict:
             logger.info("concall_fetch: BSE matched subject=%r", subject)
 
             news_id = filing.get("NEWSID") or filing.get("news_id") or ""
-            # NSURL is the company's BSE page — always a working public URL
-            pdf_url = filing.get("NSURL") or _bse_announcement_url(news_id)
+            # Link to NSE quote page — server-rendered, always works as a direct link
+            pdf_url = _nse_announcements_url(symbol)
             # Store the filing description from the MORE field
             if not subject and filing.get("MORE"):
                 subject = filing["MORE"][:200]

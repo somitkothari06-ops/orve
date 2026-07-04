@@ -1536,6 +1536,10 @@ def refresh_concall(ticker: str):
             .first()
         )
         company_name = snap.company_name if snap else ticker
+        # Clear stale cached entries so URL fixes take effect on refresh
+        from app.db.models import ConcallSummary
+        session.query(ConcallSummary).filter_by(ticker=ticker).delete()
+        session.commit()
         stored, fetch_status = fetch_and_store_concall(ticker, company_name, session)
         return {
             "ticker": ticker,
