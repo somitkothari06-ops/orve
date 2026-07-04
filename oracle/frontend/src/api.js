@@ -313,3 +313,9 @@ export async function computePositionSizing(payload) {
     const { data } = await client.post("/position-sizing", payload);
     return data;
 }
+
+// Anti-Portfolio
+export async function getAntiPortfolio() {
+    const { data } = await client.get("/anti-portfolio");
+    return data;
+}
