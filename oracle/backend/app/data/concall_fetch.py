@@ -77,11 +77,8 @@ def _fetch_bse_filings(scrip_code: str) -> list[dict]:
     return []
 
 
-def _bse_pdf_url(filename: str) -> str:
-    # filename is already the full filename (e.g. "abc123.pdf") from ATTACHMENTNAME
-    if not filename.endswith(".pdf"):
-        filename += ".pdf"
-    return f"https://www.bseindia.com/xml-data/corpfiling/AttachLive/{filename}"
+def _bse_announcement_url(news_id: str) -> str:
+    return f"https://www.bseindia.com/corporates/ann.html?newsid={news_id}"
 
 
 # ── NSE fallback ──────────────────────────────────────────────────────────
@@ -167,10 +164,8 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
 
             logger.info("concall_fetch: BSE matched subject=%r", subject)
 
-            attach_name = filing.get("ATTACHMENTNAME") or ""
             news_id = filing.get("NEWSID") or filing.get("news_id") or ""
-            pdf_file = attach_name if attach_name else (news_id + ".pdf" if news_id else "")
-            pdf_url = _bse_pdf_url(pdf_file) if pdf_file else ""
+            pdf_url = _bse_announcement_url(news_id) if news_id else ""
 
             date_str = (filing.get("NEWS_DT") or filing.get("date") or "").strip()
             try:

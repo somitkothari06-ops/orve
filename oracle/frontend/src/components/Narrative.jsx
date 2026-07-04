@@ -173,16 +173,10 @@ function ConcallCard({ summary }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
         <span style={{ fontWeight: 700, fontSize: 13, color: "var(--ink)" }}>{summary.quarter}</span>
         <span style={{ fontSize: 11, color: "var(--ink-5)" }}>{summary.doc_date || summary.date}</span>
-        {summary.pdf_url && (
-          <a href={summary.pdf_url} target="_blank" rel="noopener noreferrer"
-            style={{ marginLeft: "auto", color: "var(--ink-4)", display: "flex", alignItems: "center", gap: 3, fontSize: 11 }}>
-            <ExternalLink size={11} /> View PDF
-          </a>
-        )}
       </div>
 
       {cleanSubject && (
-        <div style={{ fontSize: 11, color: "var(--ink-4)", marginBottom: 8 }}>{cleanSubject}</div>
+        <div style={{ fontSize: 11, color: "var(--ink-3)", marginBottom: 10, fontWeight: 500 }}>{cleanSubject}</div>
       )}
 
       {bullets.length > 0 && (
@@ -191,9 +185,26 @@ function ConcallCard({ summary }) {
         </ul>
       )}
 
-      {!s && (
-        <div style={{ fontSize: 12, color: "var(--ink-5)", fontStyle: "italic", padding: "4px 0" }}>
-          Filing found on BSE. Click "View PDF" to read the transcript.
+      {!s && summary.pdf_url && (
+        <a
+          href={summary.pdf_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            display: "inline-flex", alignItems: "center", gap: 6,
+            marginTop: 4, padding: "7px 14px",
+            background: "var(--panel-3)", border: "1px solid var(--line)",
+            borderRadius: 7, fontSize: 12, fontWeight: 600,
+            color: "var(--ink-2)", textDecoration: "none",
+          }}
+        >
+          <ExternalLink size={12} /> Open transcript on BSE
+        </a>
+      )}
+
+      {!s && !summary.pdf_url && (
+        <div style={{ fontSize: 12, color: "var(--ink-5)", fontStyle: "italic" }}>
+          No transcript link available.
         </div>
       )}
 
