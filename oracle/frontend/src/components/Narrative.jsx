@@ -226,7 +226,7 @@ function ConcallSection({ ticker }) {
       const fresh = await getConcallSummaries(ticker);
       setData(fresh);
       if (result.summaries_stored === 0 && (!fresh.summaries || fresh.summaries.length === 0)) {
-        setError("No concall documents found on NSE for this ticker. NSE may not have listed them yet.");
+        setError("No concall transcripts found on BSE/NSE for this ticker yet. Try again after the next results season, or the company may not file transcripts publicly.");
       }
     } catch (e) {
       setError("Fetch failed — NSE may be rate-limiting. Try again in a minute.");
