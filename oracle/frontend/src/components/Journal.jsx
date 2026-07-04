@@ -145,12 +145,14 @@ function LogModal({ ticker, companyName, prefill, onClose, onSaved }) {
               <div style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 6 }}>
                 ORVE Score <strong>{Math.round(prefill.orve_score)}</strong>
                 {prefill.verdict && <> · verdict <strong>{prefill.verdict}</strong></>}
-                {prefill.margin_of_safety_pct != null && <span> · MoS <strong>{prefill.margin_of_safety_pct > 0 ? "+" : ""}{Math.round(prefill.margin_of_safety_pct)}%</strong></span>}
+                {prefill.margin_of_safety_pct != null && isFinite(prefill.margin_of_safety_pct) && <span> · MoS <strong>{prefill.margin_of_safety_pct > 0 ? "+" : ""}{Math.round(prefill.margin_of_safety_pct)}%</strong></span>}
               </div>
             )}
             {prefill.drivers?.length > 0 && (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                {prefill.drivers.map((d, i) => <DriverTag key={i} text={d} />)}
+                {prefill.drivers.map((d, i) => (
+                  <DriverTag key={i} text={typeof d === "string" ? d : (d?.label || d?.metric || JSON.stringify(d))} />
+                ))}
               </div>
             )}
           </div>
