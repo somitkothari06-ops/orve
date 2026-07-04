@@ -38,23 +38,48 @@ def _is_concall(subject: str) -> bool:
 
 # ── BSE lookup ────────────────────────────────────────────────────────────
 
-def _bse_code_for_symbol(symbol: str) -> str | None:
-    """Look up BSE scrip code for a bare NSE symbol via BSE search API."""
+_BSE_SEGMENTS = [
+    "Equity&status=Active",
+    "Equity&status=Delisted",  # some active stocks show as delisted on BSE
+    "MF&status=Active",        # not needed but harmless
+]
+_BSE_EQUITY_QUERIES = [
+    "segment=Equity&status=Active",
+    "segment=Equity&status=Suspended",
+    "segment=SME&status=Active",
+    "segment=Equity&status=Active&Group=T",   # T2T segment
+    "segment=Equity&status=Active&Group=XT",  # XT group
+]
+
+def _bse_code_for_symbol(symbol: str) -> tuple[str | None, str]:
+    """Look up BSE scrip code for a bare NSE symbol.
+
+    Returns (scrip_code, status) where status is one of:
+      'found'       — matched successfully
+      'not_found'   — symbol not on BSE (SME-only or different exchange)
+      'api_error'   — BSE API unreachable, not the user's fault
+    """
     try:
         from curl_cffi.requests import Session as CurlSession
         s = CurlSession(impersonate="chrome")
-        # API returns all active equities — filter client-side for exact scrip_id match
-        url = "https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&segment=Equity&status=Active&scripname="
-        r = s.get(url, timeout=8, headers={"Referer": "https://www.bseindia.com/"})
-        if r.status_code == 200:
-            items = r.json()
-            sym_upper = symbol.upper()
-            for item in items:
-                if (item.get("scrip_id") or "").upper() == sym_upper:
-                    return str(item["SCRIP_CD"])
+        sym_upper = symbol.upper()
+
+        for query in _BSE_EQUITY_QUERIES:
+            url = f"https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&{query}&scripname="
+            try:
+                r = s.get(url, timeout=8, headers={"Referer": "https://www.bseindia.com/"})
+                if r.status_code != 200:
+                    continue
+                for item in r.json():
+                    if (item.get("scrip_id") or "").upper() == sym_upper:
+                        return str(item["SCRIP_CD"]), "found"
+            except Exception:
+                continue
+
+        return None, "not_found"
     except Exception as e:
-        logger.debug("BSE code lookup failed for %s: %s", symbol, e)
-    return None
+        logger.warning("BSE code lookup error for %s: %s", symbol, e)
+        return None, "api_error"
 
 
 def _fetch_bse_filings(scrip_code: str) -> list[dict]:
@@ -139,18 +164,18 @@ def _extract_pdf_text(url: str) -> str:
 
 # ── Main entry point ──────────────────────────────────────────────────────
 
-def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
+def get_concall_documents(ticker: str, max_docs: int = 3) -> dict:
     """Return up to max_docs recent concall documents with extracted text.
 
-    Tries BSE first (more reliable for Indian transcripts), falls back to NSE.
-    Each item: {quarter, date, subject, pdf_url, text_excerpt, char_count}
+    Returns {docs: [...], status: 'ok'|'not_found'|'api_error'|'no_filings'}
+    status lets the caller show appropriate messaging to the user.
     """
     symbol = ticker.split(".")[0].upper()
     docs = []
 
     # ── Try BSE first ──────────────────────────────────────────────────
-    scrip_code = _bse_code_for_symbol(symbol)
-    logger.info("concall_fetch: BSE scrip_code=%s for %s", scrip_code, symbol)
+    scrip_code, lookup_status = _bse_code_for_symbol(symbol)
+    logger.info("concall_fetch: BSE scrip_code=%s status=%s for %s", scrip_code, lookup_status, symbol)
 
     if scrip_code:
         filings = _fetch_bse_filings(scrip_code)
@@ -244,7 +269,13 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
             if len(docs) >= max_docs:
                 break
 
-    return docs
+    if docs:
+        return {"docs": docs, "status": "ok"}
+    if lookup_status == "api_error":
+        return {"docs": [], "status": "api_error"}
+    if lookup_status == "not_found":
+        return {"docs": [], "status": "not_found"}
+    return {"docs": [], "status": "no_filings"}
 
 
 def _infer_quarter(dt: datetime) -> str:

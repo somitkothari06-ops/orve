@@ -96,9 +96,11 @@ def fetch_and_store_concall(ticker: str, company_name: str, session) -> list[dic
     from app.data.concall_fetch import get_concall_documents
     from app.db.models import ConcallSummary
 
-    docs = get_concall_documents(ticker, max_docs=2)
+    result = get_concall_documents(ticker, max_docs=2)
+    docs = result.get("docs", [])
+    fetch_status = result.get("status", "ok")
     if not docs:
-        return []
+        return [], fetch_status
 
     stored = []
     prior_summary = None
@@ -150,7 +152,7 @@ def fetch_and_store_concall(ticker: str, company_name: str, session) -> list[dic
             prior_summary = summary
         stored.append(_row_to_dict(row))
 
-    return stored
+    return stored, fetch_status
 
 
 def _row_to_dict(row) -> dict:

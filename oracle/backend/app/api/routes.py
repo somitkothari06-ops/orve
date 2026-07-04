@@ -1536,8 +1536,13 @@ def refresh_concall(ticker: str):
             .first()
         )
         company_name = snap.company_name if snap else ticker
-        stored = fetch_and_store_concall(ticker, company_name, session)
-        return {"ticker": ticker, "summaries_stored": len(stored), "summaries": stored}
+        stored, fetch_status = fetch_and_store_concall(ticker, company_name, session)
+        return {
+            "ticker": ticker,
+            "summaries_stored": len(stored),
+            "summaries": stored,
+            "fetch_status": fetch_status,
+        }
     except Exception as e:
         logger.warning("concall refresh failed for %s: %s", ticker, e)
         raise HTTPException(status_code=500, detail=str(e))

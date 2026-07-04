@@ -248,11 +248,18 @@ function ConcallSection({ ticker }) {
       // Refresh returned the stored summaries — reload from DB to get full list
       const fresh = await getConcallSummaries(ticker);
       setData(fresh);
+      const status = result.fetch_status;
       if (!fresh.summaries || fresh.summaries.length === 0) {
-        setError("No concall filings found on BSE for this ticker. This company may not file transcripts publicly, or try again after the next results season.");
+        if (status === "api_error") {
+          setError("Couldn't reach BSE — their API may be temporarily down. This is on our end, not yours. Try again in a few minutes.");
+        } else if (status === "not_found") {
+          setError("This stock wasn't found in BSE's equity listings. It may be SME-listed, recently delisted, or only traded on NSE. We're working on expanding coverage.");
+        } else {
+          setError("No concall filings found on BSE for this ticker yet. Try again after the next results season.");
+        }
       }
     } catch (e) {
-      setError("Fetch failed — BSE may be temporarily unavailable. Try again in a minute.");
+      setError("Fetch failed — BSE may be temporarily unavailable. This is on our end. Try again in a minute.");
     }
     setRefreshing(false);
   }
