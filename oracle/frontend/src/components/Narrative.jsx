@@ -207,23 +207,30 @@ function ConcallSection({ ticker }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
 
-  const load = () => {
+  useEffect(() => {
     if (!ticker) return;
     setLoading(true);
     getConcallSummaries(ticker)
       .then(d => { setData(d); setLoading(false); })
       .catch(() => setLoading(false));
-  };
-
-  useEffect(() => { load(); }, [ticker]);
+  }, [ticker]);
 
   async function handleRefresh() {
     setRefreshing(true);
+    setError(null);
     try {
-      await refreshConcall(ticker);
-      await load();
-    } catch {}
+      const result = await refreshConcall(ticker);
+      // Refresh returned the stored summaries — reload from DB to get full list
+      const fresh = await getConcallSummaries(ticker);
+      setData(fresh);
+      if (result.summaries_stored === 0 && (!fresh.summaries || fresh.summaries.length === 0)) {
+        setError("No concall documents found on NSE for this ticker. NSE may not have listed them yet.");
+      }
+    } catch (e) {
+      setError("Fetch failed — NSE may be rate-limiting. Try again in a minute.");
+    }
     setRefreshing(false);
   }
 
@@ -254,7 +261,13 @@ function ConcallSection({ ticker }) {
           </div>
         )}
 
-        {!loading && summaries.length === 0 && (
+        {error && (
+          <div style={{ fontSize: 12, color: "var(--down)", background: "rgba(239,68,68,0.07)", border: "1px solid rgba(239,68,68,0.18)", borderRadius: 7, padding: "8px 12px", marginBottom: 12 }}>
+            {error}
+          </div>
+        )}
+
+        {!loading && summaries.length === 0 && !error && (
           <div style={{ color: "var(--ink-4)", fontSize: 12, textAlign: "center", padding: 24 }}>
             No concall summaries yet. Click "Fetch latest" to pull from NSE and summarise.
           </div>

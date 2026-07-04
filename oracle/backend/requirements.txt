@@ -16,3 +16,5 @@ pytest
 beautifulsoup4
 lxml
 apscheduler
+pymupdf
+pdfminer.six

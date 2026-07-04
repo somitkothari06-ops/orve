@@ -94,10 +94,12 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
     announcements = _fetch_nse_announcements(symbol)
     docs = []
 
+    logger.info("concall_fetch: %d announcements for %s", len(announcements), symbol)
     for ann in announcements:
         subject = (ann.get("subject") or ann.get("desc") or "").strip()
         if not _is_concall(subject):
             continue
+        logger.info("concall_fetch: matched subject=%r", subject)
 
         # Get attachment URL
         attachments = ann.get("attchmntFile") or ann.get("attachment") or ""
