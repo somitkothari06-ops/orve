@@ -248,10 +248,13 @@ def watchlist_alerts(current_run_id: str | None = None) -> list[dict]:
     """Compare the latest two ranking runs and surface what changed."""
     session = get_session()
     try:
-        # Find the two most recent run_ids
+        # Find the two most recent run_ids (PostgreSQL-safe: group instead of DISTINCT + ORDER BY)
+        from sqlalchemy import func
         run_ids = [
             row[0] for row in session.query(VedaRankingSnapshot.run_id)
-            .distinct().order_by(VedaRankingSnapshot.analyzed_at.desc()).limit(2).all()
+            .group_by(VedaRankingSnapshot.run_id)
+            .order_by(func.max(VedaRankingSnapshot.analyzed_at).desc())
+            .limit(2).all()
         ]
         if len(run_ids) < 2:
             return []
