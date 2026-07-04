@@ -1082,11 +1082,29 @@ class DecisionLogCreate(BaseModel):
 
 @router.get("/journal")
 def list_journal():
-    """Return all decision log entries, newest first."""
-    from app.db.models import DecisionLog
+    """Return all decision log entries, newest first, with current return."""
+    from app.db.models import DecisionLog, OrveScoreSnapshot
     session = get_session()
     try:
         rows = session.query(DecisionLog).order_by(DecisionLog.created_at.desc()).all()
+
+        # Fetch most-recent snapshot price per ticker (cheap — no live fetch)
+        tickers = list({r.ticker for r in rows})
+        price_map = {}
+        for t in tickers:
+            snap = (session.query(OrveScoreSnapshot)
+                    .filter_by(ticker=t)
+                    .order_by(OrveScoreSnapshot.snapshot_date.desc())
+                    .first())
+            if snap and snap.price_at_snapshot:
+                price_map[t] = snap.price_at_snapshot
+
+        def _return_pct(r):
+            cur = price_map.get(r.ticker)
+            if cur and r.price_at_decision and r.price_at_decision > 0:
+                return round((cur - r.price_at_decision) / r.price_at_decision * 100, 1)
+            return None
+
         return {"decisions": [
             {
                 "id": r.id,
@@ -1106,6 +1124,12 @@ def list_journal():
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
                 "age_days": (datetime.now(timezone.utc) - r.created_at).days if r.created_at else None,
+                "current_return_pct": _return_pct(r),
+                "current_price": price_map.get(r.ticker),
+                "sell_review_needed": (
+                    r.action == "BUY"
+                    and (_return_pct(r) or 0) >= 30
+                ),
             }
             for r in rows
         ]}
@@ -1232,3 +1256,230 @@ def compute_position_sizing(body: PositionSizingRequest):
             "sector_room_pct": round(sector_room * 100, 1),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Anti-Portfolio
+# ---------------------------------------------------------------------------
+
+@router.get("/anti-portfolio")
+def anti_portfolio():
+    """Stocks you analysed but never logged a decision for — tracked anyway.
+    Shows what you passed on and what it returned since you first looked."""
+    from app.db.models import DecisionLog, OrveScoreSnapshot
+    session = get_session()
+    try:
+        # Tickers that have a decision log entry
+        logged = {r.ticker for r in session.query(DecisionLog.ticker).distinct()}
+
+        # All analysed tickers with at least one snapshot
+        all_snaps = session.query(OrveScoreSnapshot).all()
+
+        # Group by ticker, keeping first snapshot (when you first looked)
+        first_snap: dict = {}
+        latest_snap: dict = {}
+        for s in all_snaps:
+            if s.ticker not in first_snap or s.snapshot_date < first_snap[s.ticker].snapshot_date:
+                first_snap[s.ticker] = s
+            if s.ticker not in latest_snap or s.snapshot_date > latest_snap[s.ticker].snapshot_date:
+                latest_snap[s.ticker] = s
+
+        results = []
+        for ticker, snap in first_snap.items():
+            if ticker in logged:
+                continue  # skip: user acted on this one
+            if not snap.price_at_snapshot or snap.price_at_snapshot <= 0:
+                continue
+            latest = latest_snap.get(ticker)
+            cur_price = latest.price_at_snapshot if latest else None
+            ret = (
+                round((cur_price - snap.price_at_snapshot) / snap.price_at_snapshot * 100, 1)
+                if cur_price and cur_price > 0 else None
+            )
+            results.append({
+                "ticker": ticker,
+                "company_name": snap.company_name,
+                "first_looked": snap.snapshot_date,
+                "verdict_then": snap.verdict,
+                "score_then": snap.orve_score,
+                "price_then": round(snap.price_at_snapshot, 2),
+                "price_now": round(cur_price, 2) if cur_price else None,
+                "return_pct": ret,
+                "days_ago": (date.today() - datetime.fromisoformat(snap.snapshot_date).date()).days
+                    if snap.snapshot_date else None,
+            })
+
+        results.sort(key=lambda x: x.get("return_pct") or 0, reverse=True)
+        return {"stocks": results, "total": len(results)}
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------------------
+# Market Regime
+# ---------------------------------------------------------------------------
+
+@router.get("/macro/regime")
+def macro_regime():
+    """Current Nifty 50 PE vs 5-year historical percentile."""
+    from app.data.market_regime import get_market_regime
+    try:
+        return get_market_regime()
+    except Exception as e:
+        logger.warning("macro_regime error: %s", e)
+        return {"current_pe": None, "percentile_5yr": None, "label": "unavailable", "error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Assumption Honesty
+# ---------------------------------------------------------------------------
+
+@router.get("/journal/assumption-outcomes")
+def assumption_outcomes():
+    """Compare saved Workbench assumptions vs what actually happened for each ticker."""
+    from app.db.models import AssumptionOutcome, ValuationSettings
+    session = get_session()
+    try:
+        rows = session.query(AssumptionOutcome).order_by(AssumptionOutcome.measured_at.desc()).all()
+
+        # Group by ticker
+        by_ticker: dict = {}
+        for r in rows:
+            if r.ticker not in by_ticker:
+                by_ticker[r.ticker] = {"ticker": r.ticker, "company_name": r.company_name, "outcomes": []}
+            by_ticker[r.ticker]["outcomes"].append({
+                "key": r.assumption_key,
+                "assumed": r.assumed_value,
+                "actual": r.actual_value,
+                "error": r.error,
+                "measured_at": r.measured_at.isoformat() if r.measured_at else None,
+            })
+
+        # Aggregate bias
+        all_errors = [r.error for r in rows if r.error is not None and r.assumption_key in ("ebitda_growth", "initial_growth_rate")]
+        avg_bias = round(sum(all_errors) / len(all_errors), 2) if all_errors else None
+
+        return {
+            "by_ticker": list(by_ticker.values()),
+            "aggregate": {
+                "n_observations": len(all_errors),
+                "avg_growth_error": avg_bias,
+                "bias_label": (
+                    f"You overestimate growth by avg {abs(avg_bias):.1f}%" if avg_bias and avg_bias < 0
+                    else f"You underestimate growth by avg {avg_bias:.1f}%" if avg_bias and avg_bias > 0
+                    else None
+                ),
+            },
+        }
+    finally:
+        session.close()
+
+
+@router.post("/journal/measure-assumptions")
+def measure_assumptions():
+    """Scheduler-triggered: compare saved assumptions vs latest actuals for mature tickers.
+    'Mature' means assumption was saved >= 365 days ago and we now have a newer financial snapshot."""
+    from app.db.models import AssumptionOutcome, ValuationSettings, OrveScoreSnapshot
+    from app.data.dataset import ingest_from_yfinance
+    session = get_session()
+    created = 0
+    try:
+        settings = session.query(ValuationSettings).all()
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None)
+        for s in settings:
+            if not s.overrides:
+                continue
+            # Only evaluate if saved > 365 days ago
+            age_days = (cutoff - s.updated_at).days if s.updated_at else 0
+            if age_days < 365:
+                continue
+
+            # Check if already measured recently (within 90 days)
+            existing = (
+                session.query(AssumptionOutcome)
+                .filter_by(ticker=s.ticker)
+                .order_by(AssumptionOutcome.measured_at.desc())
+                .first()
+            )
+            if existing and existing.measured_at:
+                days_since = (cutoff - existing.measured_at.replace(tzinfo=None)).days
+                if days_since < 90:
+                    continue
+
+            try:
+                data = ingest_from_yfinance(s.ticker)
+                if not data:
+                    continue
+                fund = data.get("fundamentals") or {}
+                overrides = s.overrides or {}
+
+                # Compare EBITDA growth assumption vs actual
+                assumed_growth = overrides.get("initial_growth_rate") or overrides.get("ebitda_growth")
+                actual_growth = fund.get("ebitda_growth_3yr") or fund.get("revenue_growth_3yr")
+                if assumed_growth is not None and actual_growth is not None:
+                    session.add(AssumptionOutcome(
+                        ticker=s.ticker,
+                        company_name=data.get("company_name"),
+                        assumption_key="initial_growth_rate",
+                        assumed_value=round(float(assumed_growth), 4),
+                        actual_value=round(float(actual_growth), 4),
+                        error=round(float(actual_growth) - float(assumed_growth), 4),
+                        saved_at=s.updated_at,
+                        measured_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    ))
+                    created += 1
+
+                # Compare WACC assumption vs actual WACC from fundamentals
+                assumed_wacc = overrides.get("wacc") or overrides.get("discount_rate")
+                actual_wacc = fund.get("wacc")
+                if assumed_wacc is not None and actual_wacc is not None:
+                    session.add(AssumptionOutcome(
+                        ticker=s.ticker,
+                        company_name=data.get("company_name"),
+                        assumption_key="wacc",
+                        assumed_value=round(float(assumed_wacc), 4),
+                        actual_value=round(float(actual_wacc), 4),
+                        error=round(float(actual_wacc) - float(assumed_wacc), 4),
+                        saved_at=s.updated_at,
+                        measured_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                    ))
+                    created += 1
+
+            except Exception as e:
+                logger.warning("measure_assumptions ticker=%s: %s", s.ticker, e)
+
+        if created:
+            session.commit()
+        return {"measured": created}
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------------------
+# NSE Earnings Calendar
+# ---------------------------------------------------------------------------
+
+@router.get("/macro/earnings-calendar")
+def earnings_calendar():
+    """NSE earnings events for the next 30 days for tracked tickers."""
+    from app.data.nse_events import get_earnings_calendar
+    try:
+        return get_earnings_calendar()
+    except Exception as e:
+        logger.warning("earnings_calendar error: %s", e)
+        return {"events": [], "error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Promoter / Insider Transactions
+# ---------------------------------------------------------------------------
+
+@router.get("/insider/{ticker}")
+def insider_transactions(ticker: str):
+    """Recent promoter / bulk-deal transactions for a ticker."""
+    from app.data.bulk_deals import get_bulk_deals
+    try:
+        return get_bulk_deals(ticker)
+    except Exception as e:
+        logger.warning("insider_transactions ticker=%s error: %s", ticker, e)
+        return {"deals": [], "error": str(e)}

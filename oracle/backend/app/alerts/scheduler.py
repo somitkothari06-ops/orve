@@ -147,6 +147,42 @@ def _generate_and_store_report(report_type: str) -> None:
         session.close()
 
 
+def _rescore_earnings_results() -> None:
+    """Daily job: check NSE event calendar for result announcements for tracked tickers.
+    When results are found, re-run analysis and fire an alert if score changed materially."""
+    from app.db.models import OrveScoreSnapshot
+    session = get_session()
+    try:
+        from app.data.nse_events import get_earnings_calendar
+        cal = get_earnings_calendar()
+        events = cal.get("events", [])
+        # Only re-score tickers whose results were announced today or yesterday
+        from datetime import date, timedelta
+        today = date.today().isoformat()
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        recent = [e for e in events if e["event_date"] in (today, yesterday) and e["is_tracked"]]
+        if not recent:
+            return
+        from app.api.routes import _run_analysis
+        for event in recent[:5]:  # cap to 5 per run to avoid overload
+            ticker_bare = event["symbol"]
+            # Find the full ticker (with .NS suffix) from snapshots
+            snap = session.query(OrveScoreSnapshot).filter(
+                OrveScoreSnapshot.ticker.like(f"{ticker_bare}%")
+            ).order_by(OrveScoreSnapshot.snapshot_date.desc()).first()
+            if not snap:
+                continue
+            try:
+                logger.info("Re-scoring %s after results announcement", snap.ticker)
+                _run_analysis(snap.ticker, session=session)
+            except Exception as e:
+                logger.warning("Re-score failed for %s: %s", snap.ticker, e)
+    except Exception as exc:
+        logger.warning("earnings rescore job error: %s", exc)
+    finally:
+        session.close()
+
+
 def start_scheduler() -> None:
     global _scheduler
     if _scheduler is not None:
@@ -157,6 +193,7 @@ def start_scheduler() -> None:
             pass
     _scheduler = BackgroundScheduler(daemon=True)
     _scheduler.add_job(_check_alerts, "interval", seconds=60, id="price_alerts", max_instances=1)
+    _scheduler.add_job(_rescore_earnings_results, "cron", hour=9, minute=0, id="earnings_rescore", max_instances=1)
     _scheduler.add_job(_check_score_alerts, "interval", minutes=30,
                        id="orve_score_alerts", max_instances=1)
     # EOD at 4pm IST = 10:30 UTC

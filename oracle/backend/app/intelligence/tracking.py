@@ -123,6 +123,38 @@ def compute_track_record(session, max_price_fetches: int = 40) -> dict:
     }
     samples = []
     price_cache: dict[str, float | None] = {}
+    split_adj_cache: dict[str, float] = {}  # ticker -> cumulative split adjustment factor
+
+    def _split_factor(ticker: str, since_date: date) -> float:
+        """Return the cumulative price-adjustment factor for splits/bonuses since `since_date`.
+        A 1:1 bonus means the share count doubled → prices halved → factor = 0.5."""
+        if ticker in split_adj_cache:
+            return split_adj_cache[ticker]
+        factor = 1.0
+        try:
+            from app.data.corporate_actions import get_nse_corporate_actions
+            ca = get_nse_corporate_actions(ticker)
+            for split in ca.get("splits", []):
+                split_date_str = split.get("date")
+                if not split_date_str:
+                    continue
+                try:
+                    split_date = datetime.fromisoformat(split_date_str).date()
+                except Exception:
+                    continue
+                if split_date <= since_date:
+                    continue  # split happened before snapshot, already priced in
+                ratio = split.get("ratio", "")  # e.g. "1:1" or "2:5"
+                if ratio and ":" in ratio:
+                    parts = ratio.split(":")
+                    new_shares = float(parts[0])
+                    old_shares = float(parts[1])
+                    if old_shares > 0:
+                        factor *= old_shares / new_shares  # price per share goes down by this factor
+        except Exception as e:
+            logger.debug("split_factor for %s failed: %s", ticker, e)
+        split_adj_cache[ticker] = factor
+        return factor
 
     for r, age in matured:
         verdict = r.verdict if r.verdict in buckets else "WATCH"
@@ -131,7 +163,11 @@ def compute_track_record(session, max_price_fetches: int = 40) -> dict:
         cur = price_cache[r.ticker]
         if cur is None or cur <= 0:
             continue
-        ret = (cur - r.price_at_snapshot) / r.price_at_snapshot * 100
+        snap_date = datetime.fromisoformat(r.snapshot_date).date()
+        adj_factor = _split_factor(r.ticker, snap_date)
+        # Adjust snapshot price for post-snapshot splits/bonuses
+        adjusted_snap_price = r.price_at_snapshot * adj_factor
+        ret = (cur - adjusted_snap_price) / adjusted_snap_price * 100
         # Attribute this observation to every horizon the snapshot has cleared.
         for h in _HORIZONS:
             if age >= h:

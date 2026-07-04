@@ -424,3 +424,20 @@ class DecisionLog(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))
     reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
+
+class AssumptionOutcome(Base):
+    """Tracks how a user's saved Workbench assumptions compared to what actually happened.
+    Populated by a scheduler job that checks tickers with saved assumptions > 1yr old."""
+
+    __tablename__ = "assumption_outcome"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    company_name: Mapped[str] = mapped_column(String, nullable=True)
+    assumption_key: Mapped[str] = mapped_column(String, nullable=False)  # e.g. "ebitda_growth"
+    assumed_value: Mapped[float] = mapped_column(Float, nullable=True)
+    actual_value: Mapped[float] = mapped_column(Float, nullable=True)
+    error: Mapped[float] = mapped_column(Float, nullable=True)  # actual - assumed
+    saved_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)  # when assumption was saved
+    measured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.now(timezone.utc))

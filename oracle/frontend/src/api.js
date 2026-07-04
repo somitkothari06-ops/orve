@@ -319,3 +319,27 @@ export async function getAntiPortfolio() {
     const { data } = await client.get("/anti-portfolio");
     return data;
 }
+
+// Market Regime
+export async function getMarketRegime() {
+    const { data } = await client.get("/macro/regime");
+    return data;
+}
+
+// Assumption Outcomes
+export async function getAssumptionOutcomes() {
+    const { data } = await client.get("/journal/assumption-outcomes");
+    return data;
+}
+
+// Earnings Calendar
+export async function getEarningsCalendar() {
+    const { data } = await client.get("/macro/earnings-calendar");
+    return data;
+}
+
+// Insider / Bulk Deals
+export async function getInsiderDeals(ticker) {
+    const { data } = await client.get(`/insider/${ticker}`);
+    return data;
+}

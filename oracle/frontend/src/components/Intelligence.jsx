@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "./motion";
-import { getTrackRecord, getScoreHistory } from "../api";
+import { getTrackRecord, getScoreHistory, getMarketRegime, getInsiderDeals } from "../api";
 
 const VERDICT_CONFIG = {
   BUY:   { color: "var(--up)",   bg: "rgba(34,197,94,0.10)",  label: "BUY"   },
@@ -380,6 +380,73 @@ function TrackRecord() {
   );
 }
 
+function InsiderDeals({ ticker }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    if (!ticker) return;
+    getInsiderDeals(ticker).then(setData).catch(() => {});
+  }, [ticker]);
+
+  const deals = data?.deals || [];
+  if (data?.fetch_failed || deals.length === 0) return null;
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+      <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "14px 20px" }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 10 }}>
+          PROMOTER / BULK DEALS ({data.date})
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--panel-3)" }}>
+                {["Client", "Side", "Qty", "Price"].map(h => (
+                  <th key={h} style={{ textAlign: "left", padding: "4px 8px 4px 0", color: "var(--ink-4)", fontWeight: 500 }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {deals.slice(0, 10).map((d, i) => (
+                <tr key={i} style={{ borderBottom: "1px solid var(--panel-2)" }}>
+                  <td style={{ padding: "6px 8px 6px 0", color: "var(--ink)", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.client_name}</td>
+                  <td style={{ padding: "6px 8px 6px 0", color: d.side === "BUY" ? "var(--up)" : "var(--down)", fontWeight: 600 }}>{d.side}</td>
+                  <td style={{ padding: "6px 8px 6px 0", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>{d.quantity?.toLocaleString("en-IN") || "—"}</td>
+                  <td style={{ padding: "6px 0", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>₹{d.price?.toFixed(2) || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function RegimeBanner() {
+  const [regime, setRegime] = useState(null);
+  useEffect(() => {
+    getMarketRegime().then(setRegime).catch(() => {});
+  }, []);
+  if (!regime || regime.current_pe == null) return null;
+  const pct = regime.percentile_5yr;
+  const color = pct < 40 ? "var(--up)" : pct < 70 ? "#f59e0b" : "var(--down)";
+  const bg = pct < 40 ? "rgba(34,197,94,0.06)" : pct < 70 ? "rgba(245,158,11,0.07)" : "rgba(239,68,68,0.07)";
+  const border = pct < 40 ? "rgba(34,197,94,0.2)" : pct < 70 ? "rgba(245,158,11,0.2)" : "rgba(239,68,68,0.2)";
+  return (
+    <div style={{
+      background: bg, border: `1px solid ${border}`, borderRadius: 8,
+      padding: "8px 14px", display: "flex", alignItems: "center", gap: 10, fontSize: 12,
+    }}>
+      <span style={{ color, fontWeight: 700, whiteSpace: "nowrap" }}>
+        Nifty PE {regime.current_pe}
+      </span>
+      <span style={{ color: "var(--ink-3)" }}>
+        — {pct}th percentile (5yr) · {regime.label}. Factor this into your margin of safety.
+      </span>
+    </div>
+  );
+}
+
 export default function Intelligence({ data, ticker }) {
   const intel = data?.intelligence;
 
@@ -400,6 +467,8 @@ export default function Intelligence({ data, ticker }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+
+      <RegimeBanner />
 
       {/* ── Hero: score + verdict ─────────────────────────────────── */}
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }}>
@@ -532,6 +601,11 @@ export default function Intelligence({ data, ticker }) {
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.34 }}>
         <TrackRecord />
       </motion.div>
+
+      {/* ── Insider / Bulk Deals ─────────────────────────────────── */}
+      {(ticker || data?.ticker) && (
+        <InsiderDeals ticker={ticker || data?.ticker} />
+      )}
 
       {/* ── Disclaimer ───────────────────────────────────────────── */}
       <div style={{ fontSize: 11, color: "var(--ink-5)", lineHeight: 1.7, padding: "0 4px" }}>

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { BookOpen, Trash2, AlertTriangle, X, TrendingUp } from "lucide-react";
-import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed, getAntiPortfolio } from "../api";
+import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed, getAntiPortfolio, getAssumptionOutcomes } from "../api";
 import { fmtNum } from "../format";
 
 const ACTION_COLOR = { BUY: "var(--up)", SELL: "var(--down)", WATCH: "var(--ink-3)" };
@@ -384,6 +384,65 @@ function AntiPortfolio({ onSelectTicker }) {
   );
 }
 
+// ---------- Assumption Honesty ----------
+function AssumptionHonesty() {
+  const [data, setData] = useState(null);
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    getAssumptionOutcomes().then(setData).catch(() => {});
+  }, []);
+
+  const agg = data?.aggregate;
+  const byTicker = data?.by_ticker || [];
+  if (!agg || agg.n_observations === 0) return null;
+
+  return (
+    <div style={{ marginTop: 32, borderTop: "1px solid var(--panel-2)", paddingTop: 24 }}>
+      <div
+        style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, cursor: "pointer" }}
+        onClick={() => setShow(s => !s)}
+      >
+        <span className="eyebrow" style={{ fontSize: 11, color: "var(--ink-4)" }}>
+          Assumption Accuracy — how good are your estimates?
+        </span>
+        <span style={{ fontSize: 10, color: "var(--ink-5)" }}>{show ? "▲" : "▼"}</span>
+      </div>
+      {agg.bias_label && (
+        <div style={{
+          fontSize: 12, color: "var(--ink-3)", marginBottom: 10, padding: "8px 12px",
+          background: "var(--panel-2)", borderRadius: 7,
+        }}>
+          {agg.bias_label} across {agg.n_observations} observation{agg.n_observations > 1 ? "s" : ""}.
+        </div>
+      )}
+      {show && byTicker.map(t => (
+        <div key={t.ticker} style={{ marginBottom: 16 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+            {t.ticker.replace(".NS","").replace(".BO","")} {t.company_name ? `· ${t.company_name}` : ""}
+          </div>
+          {(t.outcomes || []).map((o, i) => {
+            const err = o.error != null ? o.error * 100 : null;
+            const color = err == null ? "var(--ink-4)" : Math.abs(err) < 2 ? "var(--up)" : err < 0 ? "var(--down)" : "#f59e0b";
+            return (
+              <div key={i} style={{ fontSize: 12, color: "var(--ink-3)", marginBottom: 4, display: "flex", gap: 10 }}>
+                <span style={{ color: "var(--ink-5)", width: 140 }}>{o.key.replace(/_/g," ")}</span>
+                <span>assumed {((o.assumed || 0)*100).toFixed(1)}%</span>
+                <span>actual {((o.actual || 0)*100).toFixed(1)}%</span>
+                {err != null && (
+                  <span style={{ color, fontWeight: 600 }}>
+                    {err > 0 ? "+" : ""}{err.toFixed(1)}%
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---------- Main Journal Page ----------
 export default function Journal({ onSelectTicker }) {
   const [entries, setEntries] = useState([]);
@@ -481,6 +540,7 @@ export default function Journal({ onSelectTicker }) {
       )}
 
       <AntiPortfolio onSelectTicker={onSelectTicker} />
+      <AssumptionHonesty />
 
       {sellThesisEntry && (
         <LogModal

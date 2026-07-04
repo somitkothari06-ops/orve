@@ -1,5 +1,26 @@
 import { useEffect, useState } from "react"
 import { TrendingUp, TrendingDown, Minus, Calendar, Target, Zap, Clock } from "lucide-react"
+import { getEarningsCalendar } from "../api"
+
+function UpcomingResultsBanner({ ticker }) {
+  const [cal, setCal] = useState(null)
+  useEffect(() => { getEarningsCalendar().then(setCal).catch(() => {}) }, [])
+  if (!cal) return null
+  const bare = (ticker || "").replace(".NS","").replace(".BO","").toUpperCase()
+  const match = (cal.events || []).find(e => e.symbol === bare)
+  if (!match) return null
+  return (
+    <div style={{
+      background: "rgba(99,102,241,0.08)", border: "1px solid rgba(99,102,241,0.2)",
+      borderRadius: 8, padding: "10px 16px", display: "flex", alignItems: "center", gap: 10,
+      fontSize: 12, marginBottom: 16,
+    }}>
+      <Calendar size={14} style={{ color: "#818cf8", flexShrink: 0 }} />
+      <span style={{ color: "#c7d2fe", fontWeight: 600 }}>Results expected in {match.days_away}d</span>
+      <span style={{ color: "var(--ink-4)" }}>— {match.purpose}</span>
+    </div>
+  )
+}
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api"
 
@@ -364,6 +385,8 @@ export default function Earnings({ data }) {
 
   return (
     <div className="p-6 space-y-6 max-w-5xl mx-auto">
+
+      <UpcomingResultsBanner ticker={ticker} />
 
       {/* Header */}
       <div>
