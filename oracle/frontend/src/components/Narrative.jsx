@@ -153,14 +153,17 @@ function DeltaChip({ label, type }) {
 }
 
 function ConcallCard({ summary }) {
-  const s = summary.summary || {};
-  const bullets = s.summary_bullets || [];
-  const newThemes = s.new_themes || [];
-  const dropped = s.dropped_themes || [];
-  const intensified = s.intensified || [];
-  const retreated = s.retreated || [];
-  const redFlags = s.red_flags || [];
-  const guidance = s.guidance;
+  const s = summary.summary || null;
+  const bullets = s?.summary_bullets || [];
+  const newThemes = s?.new_themes || [];
+  const dropped = s?.dropped_themes || [];
+  const intensified = s?.intensified || [];
+  const retreated = s?.retreated || [];
+  const redFlags = s?.red_flags || [];
+  const guidance = s?.guidance;
+
+  // Clean up subject — strip "Announcement under Regulation 30 (LODR)-" boilerplate
+  const cleanSubject = (summary.doc_subject || "").replace(/^Announcement under Regulation\s+\d+[^-]*-\s*/i, "");
 
   return (
     <div style={{
@@ -169,19 +172,29 @@ function ConcallCard({ summary }) {
     }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
         <span style={{ fontWeight: 700, fontSize: 13, color: "var(--ink)" }}>{summary.quarter}</span>
-        <span style={{ fontSize: 11, color: "var(--ink-5)" }}>{summary.date}</span>
+        <span style={{ fontSize: 11, color: "var(--ink-5)" }}>{summary.doc_date || summary.date}</span>
         {summary.pdf_url && (
           <a href={summary.pdf_url} target="_blank" rel="noopener noreferrer"
             style={{ marginLeft: "auto", color: "var(--ink-4)", display: "flex", alignItems: "center", gap: 3, fontSize: 11 }}>
-            <ExternalLink size={11} /> transcript
+            <ExternalLink size={11} /> View PDF
           </a>
         )}
       </div>
+
+      {cleanSubject && (
+        <div style={{ fontSize: 11, color: "var(--ink-4)", marginBottom: 8 }}>{cleanSubject}</div>
+      )}
 
       {bullets.length > 0 && (
         <ul style={{ margin: "0 0 10px 0", padding: "0 0 0 16px", fontSize: 12, color: "var(--ink-2)", lineHeight: 1.7 }}>
           {bullets.map((b, i) => <li key={i}>{b}</li>)}
         </ul>
+      )}
+
+      {!s && (
+        <div style={{ fontSize: 12, color: "var(--ink-5)", fontStyle: "italic", padding: "4px 0" }}>
+          Filing found on BSE. Click "View PDF" to read the transcript.
+        </div>
       )}
 
       {guidance && (
@@ -225,11 +238,11 @@ function ConcallSection({ ticker }) {
       // Refresh returned the stored summaries — reload from DB to get full list
       const fresh = await getConcallSummaries(ticker);
       setData(fresh);
-      if (result.summaries_stored === 0 && (!fresh.summaries || fresh.summaries.length === 0)) {
-        setError("No concall transcripts found on BSE/NSE for this ticker yet. Try again after the next results season, or the company may not file transcripts publicly.");
+      if (!fresh.summaries || fresh.summaries.length === 0) {
+        setError("No concall filings found on BSE for this ticker. This company may not file transcripts publicly, or try again after the next results season.");
       }
     } catch (e) {
-      setError("Fetch failed — NSE may be rate-limiting. Try again in a minute.");
+      setError("Fetch failed — BSE may be temporarily unavailable. Try again in a minute.");
     }
     setRefreshing(false);
   }
@@ -269,7 +282,7 @@ function ConcallSection({ ticker }) {
 
         {!loading && summaries.length === 0 && !error && (
           <div style={{ color: "var(--ink-4)", fontSize: 12, textAlign: "center", padding: 24 }}>
-            No concall summaries yet. Click "Fetch latest" to pull from NSE and summarise.
+            No filings found yet. Click "Fetch latest" to search BSE for concall transcripts.
           </div>
         )}
 

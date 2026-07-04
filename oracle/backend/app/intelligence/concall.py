@@ -104,9 +104,6 @@ def fetch_and_store_concall(ticker: str, company_name: str, session) -> list[dic
     prior_summary = None
 
     for doc in reversed(docs):  # oldest first so prior is available for next
-        if not doc.get("text_excerpt"):
-            continue
-
         quarter = doc["quarter"]
 
         # Skip if already stored for this quarter
@@ -120,18 +117,22 @@ def fetch_and_store_concall(ticker: str, company_name: str, session) -> list[dic
             stored.append(_row_to_dict(existing))
             continue
 
-        summary = summarise_concall(
-            ticker=ticker,
-            company_name=company_name,
-            quarter=quarter,
-            text=doc["text_excerpt"],
-            prior_summary=prior_summary,
-        )
+        text = doc.get("text_excerpt") or ""
+        summary = None
 
-        if "error" in summary:
-            logger.warning("concall summary error for %s %s: %s", ticker, quarter, summary["error"])
-            continue
+        if text and len(text) >= 200:
+            summary = summarise_concall(
+                ticker=ticker,
+                company_name=company_name,
+                quarter=quarter,
+                text=text,
+                prior_summary=prior_summary,
+            )
+            if "error" in summary:
+                logger.warning("concall summary error for %s %s: %s", ticker, quarter, summary["error"])
+                summary = None
 
+        # Always store the filing metadata even when PDF text is unavailable
         row = ConcallSummary(
             ticker=ticker,
             company_name=company_name,
@@ -139,13 +140,14 @@ def fetch_and_store_concall(ticker: str, company_name: str, session) -> list[dic
             doc_date=doc.get("date"),
             doc_subject=doc.get("subject"),
             pdf_url=doc.get("pdf_url"),
-            text_excerpt=doc.get("text_excerpt", "")[:3000],
+            text_excerpt=text[:3000],
             summary_json=summary,
             fetched_at=datetime.now(timezone.utc),
         )
         session.add(row)
         session.commit()
-        prior_summary = summary
+        if summary:
+            prior_summary = summary
         stored.append(_row_to_dict(row))
 
     return stored
