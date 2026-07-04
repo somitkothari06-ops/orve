@@ -1483,3 +1483,81 @@ def insider_transactions(ticker: str):
     except Exception as e:
         logger.warning("insider_transactions ticker=%s error: %s", ticker, e)
         return {"deals": [], "error": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Concall Transcript Digestion
+# ---------------------------------------------------------------------------
+
+@router.get("/concall/{ticker}")
+def get_concall_summaries(ticker: str):
+    """Return stored concall summaries for a ticker, newest first."""
+    from app.db.models import ConcallSummary
+    session = get_session()
+    try:
+        rows = (
+            session.query(ConcallSummary)
+            .filter_by(ticker=ticker)
+            .order_by(ConcallSummary.doc_date.desc())
+            .limit(6)
+            .all()
+        )
+        return {
+            "ticker": ticker,
+            "summaries": [
+                {
+                    "id": r.id,
+                    "quarter": r.quarter,
+                    "date": r.doc_date,
+                    "subject": r.doc_subject,
+                    "pdf_url": r.pdf_url,
+                    "summary": r.summary_json,
+                    "fetched_at": r.fetched_at.isoformat() if r.fetched_at else None,
+                }
+                for r in rows
+            ],
+        }
+    finally:
+        session.close()
+
+
+@router.post("/concall/{ticker}/refresh")
+def refresh_concall(ticker: str):
+    """Fetch latest concall docs from NSE, summarise, and store. Slow — up to 30s."""
+    session = get_session()
+    try:
+        from app.intelligence.concall import fetch_and_store_concall
+        # Get company name from latest snapshot
+        from app.db.models import OrveScoreSnapshot
+        snap = (
+            session.query(OrveScoreSnapshot)
+            .filter_by(ticker=ticker)
+            .order_by(OrveScoreSnapshot.snapshot_date.desc())
+            .first()
+        )
+        company_name = snap.company_name if snap else ticker
+        stored = fetch_and_store_concall(ticker, company_name, session)
+        return {"ticker": ticker, "summaries_stored": len(stored), "summaries": stored}
+    except Exception as e:
+        logger.warning("concall refresh failed for %s: %s", ticker, e)
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------------------
+# Weight Backtesting
+# ---------------------------------------------------------------------------
+
+@router.get("/backtest/weights")
+def weight_backtest():
+    """Optimise ORVE pillar weights from realised forward returns. Returns 'insufficient_data' until 20 mature cohorts."""
+    session = get_session()
+    try:
+        from app.intelligence.weight_backtest import run_weight_backtest
+        return run_weight_backtest(session)
+    except Exception as e:
+        logger.warning("weight_backtest error: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        session.close()

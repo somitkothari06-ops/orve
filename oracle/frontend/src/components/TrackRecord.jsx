@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { TrendingUp, TrendingDown, Minus, Award, AlertCircle } from "lucide-react";
-import { getTrackRecord } from "../api";
+import { getTrackRecord, getWeightBacktest } from "../api";
 import { fmtNum } from "../format";
 
 const HORIZONS = [30, 90, 180, 365];
@@ -264,6 +264,100 @@ export default function TrackRecord({ onSelectTicker }) {
           </div>
         </div>
       )}
+
+      <WeightBacktest />
+    </div>
+  );
+}
+
+const PILLAR_LABELS = { value: "Value", quality: "Quality", moat: "Moat", safety: "Safety", growth: "Growth" };
+const PILLAR_ORDER = ["value", "quality", "moat", "safety", "growth"];
+
+function WeightBacktest() {
+  const [data, setData] = useState(null);
+  useEffect(() => { getWeightBacktest().then(setData).catch(() => {}); }, []);
+  if (!data) return null;
+
+  if (data.status === "insufficient_data") {
+    return (
+      <div style={{
+        marginTop: 32, background: "var(--panel-2)", borderRadius: 10,
+        padding: "20px 24px", border: "1px solid var(--panel-3)",
+      }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 8 }}>
+          EVIDENCE-DRIVEN WEIGHT OPTIMISATION
+        </div>
+        <div style={{ fontSize: 13, color: "var(--ink-3)", marginBottom: 4 }}>
+          Accumulating evidence — {data.n}/{data.need} mature cohorts so far.
+        </div>
+        <div style={{ fontSize: 11, color: "var(--ink-5)" }}>
+          Once {data.need} snapshots have 30+ day realised returns, ORVE will suggest weight adjustments based on what actually predicted returns.
+        </div>
+        <div style={{ marginTop: 16, background: "var(--panel-3)", borderRadius: 6, overflow: "hidden", height: 6 }}>
+          <div style={{
+            height: "100%", borderRadius: 6, background: "var(--accent)",
+            width: `${Math.min(100, (data.n / data.need) * 100)}%`,
+            transition: "width 0.6s ease",
+          }} />
+        </div>
+      </div>
+    );
+  }
+
+  const curr = data.current_weights || {};
+  const sugg = data.suggested_weights || {};
+  const maxW = Math.max(...PILLAR_ORDER.map(p => Math.max(curr[p] || 0, sugg[p] || 0)));
+
+  return (
+    <div style={{ marginTop: 32, background: "var(--panel-2)", borderRadius: 10, padding: "20px 24px", border: "1px solid var(--panel-3)" }}>
+      <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 4 }}>
+        EVIDENCE-DRIVEN WEIGHT OPTIMISATION — {data.n} cohorts
+      </div>
+      <div style={{ fontSize: 12, color: "var(--ink-4)", marginBottom: 16 }}>
+        Spearman ρ: current {data.current_spearman_rho} → suggested {data.suggested_spearman_rho}
+        {data.improvement_pct > 0 && (
+          <span style={{ color: "var(--up)", marginLeft: 8, fontWeight: 600 }}>
+            +{data.improvement_pct}% predictive power
+          </span>
+        )}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {PILLAR_ORDER.map(p => {
+          const c = curr[p] || 0;
+          const s = sugg[p] || 0;
+          const delta = s - c;
+          const deltaColor = delta > 0.01 ? "var(--up)" : delta < -0.01 ? "var(--down)" : "var(--ink-4)";
+          return (
+            <div key={p}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 3 }}>
+                <span style={{ color: "var(--ink-3)", fontWeight: 600 }}>{PILLAR_LABELS[p]}</span>
+                <span style={{ color: "var(--ink-4)" }}>
+                  {(c * 100).toFixed(0)}% →{" "}
+                  <span style={{ color: deltaColor, fontWeight: 600 }}>{(s * 100).toFixed(0)}%</span>
+                  {Math.abs(delta) > 0.005 && (
+                    <span style={{ color: deltaColor, marginLeft: 4 }}>
+                      ({delta > 0 ? "+" : ""}{(delta * 100).toFixed(0)}pp)
+                    </span>
+                  )}
+                </span>
+              </div>
+              <div style={{ position: "relative", height: 6, borderRadius: 3, background: "var(--panel-3)" }}>
+                <div style={{
+                  position: "absolute", left: 0, top: 0, height: "100%", borderRadius: 3,
+                  width: `${(c / maxW) * 100}%`, background: "var(--ink-4)", opacity: 0.4,
+                }} />
+                <div style={{
+                  position: "absolute", left: 0, top: 0, height: "100%", borderRadius: 3,
+                  width: `${(s / maxW) * 100}%`, background: delta >= 0 ? "var(--up)" : "var(--down)", opacity: 0.7,
+                }} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ fontSize: 10, color: "var(--ink-5)", marginTop: 14, lineHeight: 1.6 }}>
+        Grey bar = current weight · Coloured bar = evidence-suggested weight. {data.note}
+      </div>
     </div>
   );
 }

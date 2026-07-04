@@ -1,10 +1,10 @@
-import { useState } from "react";
-import { getNarrative } from "../api";
+import { useState, useEffect } from "react";
+import { getNarrative, getConcallSummaries, refreshConcall } from "../api";
 import { fmtBigMoney, fmtNum, fmtPct } from "../format";
 import { Panel, GuardBadge } from "./ui";
 import { GlassCard } from "./ui/glass-card";
 import { motion } from "./motion";
-import { Building2, Shield, AlertTriangle, Eye, HelpCircle } from "lucide-react";
+import { Building2, Shield, AlertTriangle, Eye, HelpCircle, RefreshCw, ExternalLink, TrendingUp, TrendingDown, Minus } from "lucide-react";
 
 // ── Section card icons keyed by heading keyword ──────────────────────────────
 const SECTION_ICONS = {
@@ -134,6 +134,147 @@ function buildComputedNumbers(data) {
     };
 }
 
+function DeltaChip({ label, type }) {
+  const cfg = {
+    new:        { color: "#60a5fa", bg: "rgba(96,165,250,0.10)", icon: "+" },
+    dropped:    { color: "var(--down)", bg: "rgba(239,68,68,0.08)", icon: "−" },
+    intensified:{ color: "var(--up)", bg: "rgba(34,197,94,0.08)", icon: "↑" },
+    retreated:  { color: "#f59e0b", bg: "rgba(245,158,11,0.08)", icon: "↓" },
+    red_flag:   { color: "var(--down)", bg: "rgba(239,68,68,0.12)", icon: "⚠" },
+  }[type] || { color: "var(--ink-3)", bg: "var(--panel-2)", icon: "" };
+  return (
+    <span style={{
+      fontSize: 10, fontWeight: 600, padding: "2px 8px", borderRadius: 4,
+      color: cfg.color, background: cfg.bg, display: "inline-flex", alignItems: "center", gap: 3,
+    }}>
+      <span style={{ opacity: 0.7 }}>{cfg.icon}</span>{label}
+    </span>
+  );
+}
+
+function ConcallCard({ summary }) {
+  const s = summary.summary || {};
+  const bullets = s.summary_bullets || [];
+  const newThemes = s.new_themes || [];
+  const dropped = s.dropped_themes || [];
+  const intensified = s.intensified || [];
+  const retreated = s.retreated || [];
+  const redFlags = s.red_flags || [];
+  const guidance = s.guidance;
+
+  return (
+    <div style={{
+      background: "var(--panel-2)", borderRadius: 10, padding: "16px 20px",
+      marginBottom: 12, border: "1px solid var(--panel-3)",
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+        <span style={{ fontWeight: 700, fontSize: 13, color: "var(--ink)" }}>{summary.quarter}</span>
+        <span style={{ fontSize: 11, color: "var(--ink-5)" }}>{summary.date}</span>
+        {summary.pdf_url && (
+          <a href={summary.pdf_url} target="_blank" rel="noopener noreferrer"
+            style={{ marginLeft: "auto", color: "var(--ink-4)", display: "flex", alignItems: "center", gap: 3, fontSize: 11 }}>
+            <ExternalLink size={11} /> transcript
+          </a>
+        )}
+      </div>
+
+      {bullets.length > 0 && (
+        <ul style={{ margin: "0 0 10px 0", padding: "0 0 0 16px", fontSize: 12, color: "var(--ink-2)", lineHeight: 1.7 }}>
+          {bullets.map((b, i) => <li key={i}>{b}</li>)}
+        </ul>
+      )}
+
+      {guidance && (
+        <div style={{ fontSize: 12, color: "#818cf8", marginBottom: 8, fontStyle: "italic" }}>
+          Guidance: {guidance}
+        </div>
+      )}
+
+      {(newThemes.length + dropped.length + intensified.length + retreated.length + redFlags.length) > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
+          {newThemes.map((t, i) => <DeltaChip key={i} label={t} type="new" />)}
+          {intensified.map((t, i) => <DeltaChip key={i} label={t} type="intensified" />)}
+          {retreated.map((t, i) => <DeltaChip key={i} label={t} type="retreated" />)}
+          {dropped.map((t, i) => <DeltaChip key={i} label={t} type="dropped" />)}
+          {redFlags.map((t, i) => <DeltaChip key={i} label={t} type="red_flag" />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ConcallSection({ ticker }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = () => {
+    if (!ticker) return;
+    setLoading(true);
+    getConcallSummaries(ticker)
+      .then(d => { setData(d); setLoading(false); })
+      .catch(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, [ticker]);
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      await refreshConcall(ticker);
+      await load();
+    } catch {}
+    setRefreshing(false);
+  }
+
+  const summaries = data?.summaries || [];
+
+  return (
+    <GlassCard>
+      <Panel label="Management Commentary — Concall Digest">
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+          <button
+            onClick={handleRefresh}
+            disabled={refreshing}
+            style={{
+              display: "flex", alignItems: "center", gap: 5,
+              fontSize: 11, fontWeight: 600, cursor: "pointer",
+              background: "var(--panel-2)", border: "1px solid var(--panel-3)",
+              color: "var(--ink-3)", borderRadius: 6, padding: "4px 12px",
+            }}
+          >
+            <RefreshCw size={11} style={{ animation: refreshing ? "spin 1s linear infinite" : "none" }} />
+            {refreshing ? "Fetching…" : "Fetch latest"}
+          </button>
+        </div>
+
+        {loading && (
+          <div style={{ color: "var(--ink-4)", fontSize: 12, textAlign: "center", padding: 20 }}>
+            Loading concall summaries…
+          </div>
+        )}
+
+        {!loading && summaries.length === 0 && (
+          <div style={{ color: "var(--ink-4)", fontSize: 12, textAlign: "center", padding: 24 }}>
+            No concall summaries yet. Click "Fetch latest" to pull from NSE and summarise.
+          </div>
+        )}
+
+        {summaries.map(s => <ConcallCard key={s.id} summary={s} />)}
+
+        {summaries.length > 0 && (
+          <div style={{ fontSize: 10, color: "var(--ink-5)", marginTop: 8, lineHeight: 1.6 }}>
+            Chip legend: <span style={{ color: "#60a5fa" }}>+ new theme</span> ·{" "}
+            <span style={{ color: "var(--up)" }}>↑ intensified</span> ·{" "}
+            <span style={{ color: "#f59e0b" }}>↓ retreated</span> ·{" "}
+            <span style={{ color: "var(--down)" }}>− dropped · ⚠ red flag</span>
+          </div>
+        )}
+      </Panel>
+    </GlassCard>
+  );
+}
+
 export default function Narrative({ data }) {
     const [text, setText] = useState(null);
     const [guard, setGuard] = useState(null);
@@ -229,5 +370,11 @@ export default function Narrative({ data }) {
             </Panel>
           </GlassCard>
         </motion.div>)}
+
+      {data?.ticker && (
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.2 }}>
+          <ConcallSection ticker={data.ticker} />
+        </motion.div>
+      )}
     </div>);
 }

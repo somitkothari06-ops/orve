@@ -426,6 +426,23 @@ class DecisionLog(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
 
+class ConcallSummary(Base):
+    """Stores LLM-generated summaries of concall transcripts and quarter-over-quarter deltas."""
+
+    __tablename__ = "concall_summary"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    company_name: Mapped[str] = mapped_column(String, nullable=True)
+    quarter: Mapped[str] = mapped_column(String, nullable=False)        # e.g. "Q2 FY25"
+    doc_date: Mapped[str] = mapped_column(String, nullable=True)        # ISO date string
+    doc_subject: Mapped[str] = mapped_column(String, nullable=True)
+    pdf_url: Mapped[str] = mapped_column(String, nullable=True)
+    text_excerpt: Mapped[str] = mapped_column(Text, nullable=True)      # first 3000 chars
+    summary_json: Mapped[dict] = mapped_column(JSON, nullable=True)     # full LLM output
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
+
 class AssumptionOutcome(Base):
     """Tracks how a user's saved Workbench assumptions compared to what actually happened.
     Populated by a scheduler job that checks tickers with saved assumptions > 1yr old."""

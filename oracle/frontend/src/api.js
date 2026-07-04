@@ -343,3 +343,19 @@ export async function getInsiderDeals(ticker) {
     const { data } = await client.get(`/insider/${ticker}`);
     return data;
 }
+
+// Concall Summaries
+export async function getConcallSummaries(ticker) {
+    const { data } = await client.get(`/concall/${ticker}`);
+    return data;
+}
+export async function refreshConcall(ticker) {
+    const { data } = await client.post(`/concall/${ticker}/refresh`);
+    return data;
+}
+
+// Weight Backtest
+export async function getWeightBacktest() {
+    const { data } = await client.get("/backtest/weights");
+    return data;
+}
