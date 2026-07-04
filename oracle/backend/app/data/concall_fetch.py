@@ -157,7 +157,8 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
         logger.info("concall_fetch: %d BSE filings for %s", len(filings), symbol)
 
         for filing in filings:
-            subject = (filing.get("NEWSSUB") or filing.get("sub") or "").strip()
+            # SUBCATNAME is cleaner ("Earnings Call Transcript") vs full NEWSSUB boilerplate
+            subject = (filing.get("SUBCATNAME") or filing.get("NEWSSUB") or filing.get("sub") or "").strip()
 
             if not _is_concall(subject):
                 continue
@@ -165,7 +166,11 @@ def get_concall_documents(ticker: str, max_docs: int = 3) -> list[dict]:
             logger.info("concall_fetch: BSE matched subject=%r", subject)
 
             news_id = filing.get("NEWSID") or filing.get("news_id") or ""
-            pdf_url = _bse_announcement_url(news_id) if news_id else ""
+            # NSURL is the company's BSE page — always a working public URL
+            pdf_url = filing.get("NSURL") or _bse_announcement_url(news_id)
+            # Store the filing description from the MORE field
+            if not subject and filing.get("MORE"):
+                subject = filing["MORE"][:200]
 
             date_str = (filing.get("NEWS_DT") or filing.get("date") or "").strip()
             try:

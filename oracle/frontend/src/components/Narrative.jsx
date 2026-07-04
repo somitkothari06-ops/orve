@@ -162,7 +162,6 @@ function ConcallCard({ summary }) {
   const redFlags = s?.red_flags || [];
   const guidance = s?.guidance;
 
-  // Clean up subject — strip "Announcement under Regulation 30 (LODR)-" boilerplate
   const cleanSubject = (summary.doc_subject || "").replace(/^Announcement under Regulation\s+\d+[^-]*-\s*/i, "");
 
   return (
@@ -193,12 +192,12 @@ function ConcallCard({ summary }) {
           style={{
             display: "inline-flex", alignItems: "center", gap: 6,
             marginTop: 4, padding: "7px 14px",
-            background: "var(--panel-3)", border: "1px solid var(--line)",
+            background: "rgba(99,179,237,0.1)", border: "1px solid rgba(99,179,237,0.25)",
             borderRadius: 7, fontSize: 12, fontWeight: 600,
-            color: "var(--ink-2)", textDecoration: "none",
+            color: "#63b3ed", textDecoration: "none",
           }}
         >
-          <ExternalLink size={12} /> Open transcript on BSE
+          <ExternalLink size={12} /> View filing on BSE
         </a>
       )}
 
