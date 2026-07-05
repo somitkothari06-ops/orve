@@ -707,19 +707,19 @@ export default function TerminalView() {
                 {active === "Intelligence" && (
                   <>
                     <Intelligence data={data} ticker={data?.ticker} />
-                    <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-                      <button
-                        onClick={() => setJournalModal(true)}
-                        style={{
-                          display: "flex", alignItems: "center", gap: 6,
-                          fontSize: 12, fontWeight: 600, padding: "8px 16px",
-                          background: "var(--panel-2)", border: "1px solid var(--panel-3)",
-                          borderRadius: 8, cursor: "pointer", color: "var(--ink-3)",
-                        }}
-                      >
-                        <BookOpen size={14} /> Log Decision
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => setJournalModal(true)}
+                      style={{
+                        position: "fixed", bottom: 28, right: 28, zIndex: 50,
+                        display: "flex", alignItems: "center", gap: 7,
+                        fontSize: 12, fontWeight: 600, padding: "10px 18px",
+                        background: "var(--ink)", border: "none",
+                        borderRadius: 10, cursor: "pointer", color: "var(--bg)",
+                        boxShadow: "0 4px 20px rgba(0,0,0,0.35)",
+                      }}
+                    >
+                      <BookOpen size={14} /> Log Decision
+                    </button>
                   </>
                 )}
                 {active === "Range" && <Overview data={data} />}
