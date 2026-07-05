@@ -43,23 +43,22 @@ function ScoreRing({ score, size = 88, stroke = 7 }) {
   );
 }
 
-function PillarBar({ label, score, weight }) {
+function PillarBar({ label, score }) {
   const color = score == null ? "var(--ink-4)" : score >= 70 ? "var(--up)" : score >= 50 ? "var(--warn)" : "var(--down)";
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-      <div style={{ width: 62, fontSize: 11, color: "var(--ink-3)", letterSpacing: "0.06em" }}>{label}</div>
-      <div style={{ flex: 1, height: 5, background: "var(--line)", borderRadius: 3, overflow: "hidden" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 10 }}>
+      <div style={{ width: 58, fontSize: 11, color: "var(--ink-3)", letterSpacing: "0.06em" }}>{label}</div>
+      <div style={{ flex: 1, height: 4, background: "var(--line)", borderRadius: 3, overflow: "hidden" }}>
         <motion.div
           initial={{ width: 0 }}
           animate={{ width: score != null ? `${score}%` : "0%" }}
-          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
           style={{ height: "100%", background: color, borderRadius: 3 }}
         />
       </div>
-      <div className="mono" style={{ width: 28, textAlign: "right", fontSize: 12, color, fontWeight: 600 }}>
+      <div className="mono" style={{ width: 24, textAlign: "right", fontSize: 12, color, fontWeight: 700 }}>
         {score != null ? Math.round(score) : "—"}
       </div>
-      <div style={{ width: 30, fontSize: 10, color: "var(--ink-4)", textAlign: "right" }}>{weight}%</div>
     </div>
   );
 }
@@ -80,10 +79,10 @@ function SignalList({ signals }) {
   );
 }
 
-function HealthCheck({ check, i }) {
+function HealthCheck({ check, isLast }) {
   if (check.skipped) {
     return (
-      <div style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)", opacity: 0.45 }}>
+      <div style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: isLast ? "none" : "1px solid var(--line)", opacity: 0.4 }}>
         <span style={{ fontSize: 12, color: "var(--ink-4)", width: 14, flexShrink: 0 }}>—</span>
         <div>
           <div style={{ fontSize: 12, color: "var(--ink-4)" }}>{check.name}</div>
@@ -94,7 +93,7 @@ function HealthCheck({ check, i }) {
   }
   const color = check.passed ? "var(--up)" : "var(--down)";
   return (
-    <div style={{ display: "flex", gap: 10, padding: "6px 0", borderBottom: "1px solid var(--line)" }}>
+    <div style={{ display: "flex", gap: 10, padding: "7px 0", borderBottom: isLast ? "none" : "1px solid var(--line)" }}>
       <span className="mono" style={{ fontSize: 13, color, width: 14, flexShrink: 0, fontWeight: 700 }}>
         {check.passed ? "✓" : "✗"}
       </span>
@@ -219,7 +218,7 @@ export function ConfidenceBadge({ confidence }) {
 
 function ScoreSparkline({ points }) {
   if (!points || points.length < 2) return null;
-  const W = 200, H = 44, PAD = 4;
+  const W = 320, H = 48, PAD = 4;
   const scores = points.map((p) => p.score);
   const lo = Math.min(...scores) - 5;
   const hi = Math.max(...scores) + 5;
@@ -472,27 +471,30 @@ export default function Intelligence({ data, ticker }) {
 
       {/* ── Hero: score + verdict ─────────────────────────────────── */}
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }}>
-        <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10, padding: "20px 24px" }}>
+        <div style={{
+          background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10,
+          padding: "20px 24px", borderLeft: `3px solid ${vc.color}`,
+        }}>
           <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
-            <ScoreRing score={intel.orve_score} />
+            <ScoreRing score={intel.orve_score} size={96} />
             <div style={{ flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
-                <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>ORVE SCORE</div>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+                <div style={{ fontSize: 10, letterSpacing: "0.14em", color: "var(--ink-4)" }}>ORVE SCORE</div>
                 <ConfidenceBadge confidence={intel.data_confidence} />
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                 <span
                   className="mono"
                   style={{
-                    fontSize: 12, fontWeight: 700, letterSpacing: "0.12em",
+                    fontSize: 13, fontWeight: 700, letterSpacing: "0.14em",
                     color: vc.color, background: vc.bg,
-                    padding: "3px 10px", borderRadius: 4, border: `1px solid ${vc.color}40`,
+                    padding: "4px 14px", borderRadius: 5, border: `1px solid ${vc.color}55`,
                   }}
                 >
                   {vc.label}
                 </span>
               </div>
-              <div style={{ fontSize: 12.5, color: "var(--ink-3)", lineHeight: 1.6 }}>
+              <div style={{ fontSize: 12, color: "var(--ink-4)", lineHeight: 1.6 }}>
                 {intel.verdict === "BUY"
                   ? "Fundamentals, value, and safety checks align. Worth a deeper look."
                   : intel.verdict === "WATCH"
@@ -503,17 +505,16 @@ export default function Intelligence({ data, ticker }) {
           </div>
 
           {/* Pillar bars */}
-          <div style={{ marginTop: 20 }}>
-            <div style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-4)", marginBottom: 10 }}>PILLAR BREAKDOWN</div>
+          <div style={{ marginTop: 20, borderTop: "1px solid var(--line)", paddingTop: 16 }}>
             {Object.values(pillars).map((p) => (
-              <PillarBar key={p.label} label={p.label} score={p.score} weight={p.weight} />
+              <PillarBar key={p.label} label={p.label} score={p.score} />
             ))}
           </div>
         </div>
       </motion.div>
 
       {/* ── Pillar signals ────────────────────────────────────────── */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         {Object.values(pillars).map((p, idx) => {
           const pillarColor = p.score == null ? "var(--ink-4)" : p.score >= 70 ? "var(--up)" : p.score >= 50 ? "var(--warn)" : "var(--down)";
           return (
@@ -521,12 +522,16 @@ export default function Intelligence({ data, ticker }) {
               key={p.label}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, delay: idx * 0.06 }}
-              style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "14px 16px" }}
+              transition={{ duration: 0.25, delay: idx * 0.05 }}
+              style={{
+                background: "var(--surface)", border: "1px solid var(--line)",
+                borderTop: `2px solid ${pillarColor}`,
+                borderRadius: 8, padding: "12px 14px",
+              }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.1em", color: "var(--ink-3)" }}>{p.label.toUpperCase()}</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, color: pillarColor }}>{p.score != null ? Math.round(p.score) : "—"}</div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", color: "var(--ink-4)" }}>{p.label.toUpperCase()}</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: pillarColor }}>{p.score != null ? Math.round(p.score) : "—"}</div>
               </div>
               <SignalList signals={p.signals} />
             </motion.div>
@@ -553,12 +558,17 @@ export default function Intelligence({ data, ticker }) {
         <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
             <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>FINANCIAL HEALTH CHECK</div>
-            <div className="mono" style={{ fontSize: 13, color: "var(--ink-2)" }}>
-              {health.score ?? "—"} / {health.max ?? "—"}
-              <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: 4 }}>pts</span>
-            </div>
+            {health.score != null && (() => {
+              const hc = health.score >= 7 ? "var(--up)" : health.score >= 4 ? "var(--warn)" : "var(--down)";
+              const hbg = health.score >= 7 ? "rgba(34,197,94,0.10)" : health.score >= 4 ? "rgba(251,191,36,0.10)" : "rgba(239,68,68,0.10)";
+              return (
+                <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: hc, background: hbg, padding: "2px 10px", borderRadius: 4, border: `1px solid ${hc}44` }}>
+                  {health.score} / {health.max ?? 9}
+                </span>
+              );
+            })()}
           </div>
-          {checks.map((c, i) => <HealthCheck key={i} check={c} i={i} />)}
+          {checks.map((c, i) => <HealthCheck key={i} check={c} isLast={i === checks.length - 1} />)}
           <div style={{ marginTop: 12, fontSize: 11, color: "var(--ink-5)", lineHeight: 1.6 }}>
             Adapted from the Piotroski F-Score framework. Checks are derived from screener.in financial data.
             A higher score (7-9) indicates strong financial health; below 4 warrants caution.
