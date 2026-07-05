@@ -17,7 +17,8 @@ import yfinance as yf
 MAX_RESULTS = 8
 
 # Only NSE and BSE — this is an India-focused research tool.
-_ALLOWED_EXCHANGES = {"NSI", "BSE"}
+# yfinance has used both "NSI" and "NSE" for NSE-listed stocks at different times.
+_ALLOWED_EXCHANGES = {"NSI", "NSE", "BSE"}
 
 
 def search_tickers(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
@@ -57,4 +58,18 @@ def search_tickers(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
 
     # Indian listings (.NS/.BO) first — this tool is India-focused.
     out.sort(key=lambda r: 0 if r["symbol"].endswith((".NS", ".BO")) else 1)
+
+    # BUG-004 fallback: if the yfinance search returned nothing for a bare ticker
+    # (e.g. "TATAMOTORS"), probe {QUERY}.NS directly. This is the most common failure
+    # for Indian equities — the search API misses them but the ticker itself is valid.
+    if not out and query.replace(" ", "").isalpha() and len(query) <= 20:
+        probe = f"{query.upper()}.NS"
+        try:
+            info = yf.Ticker(probe, session=None).info
+            name = info.get("shortName") or info.get("longName")
+            if name and info.get("regularMarketPrice"):
+                out.append({"symbol": probe, "name": name, "exchange": "NSI", "type": "EQUITY"})
+        except Exception:  # noqa: BLE001
+            pass
+
     return out[:max_results]

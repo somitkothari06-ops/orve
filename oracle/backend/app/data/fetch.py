@@ -136,6 +136,22 @@ def fetch_stock_data(ticker: str = DEFAULT_TICKER, period: str = "2y") -> StockD
     granularity, fetched alongside the rest so the ingest layer can check it
     without a second round trip later.
     """
+    # ADR / bare-ticker fix: Indian tickers without a suffix (e.g. "INFY", "TATAMOTORS")
+    # either resolve to the NYSE ADR or return nothing. Always try .NS first for
+    # the India universe — if it has data, use it; only fall back to the bare symbol
+    # if .NS returns nothing (handles genuinely listed-on-NYSE tickers).
+    bare = "." not in ticker
+    if bare:
+        ns_ticker = f"{ticker.upper()}.NS"
+        try:
+            _probe = yf.Ticker(ns_ticker, session=_YF_SESSION)
+            _probe_info = _probe.info
+            if _probe_info.get("regularMarketPrice"):
+                logger.info("Resolved bare ticker %r → %r (NS first)", ticker, ns_ticker)
+                ticker = ns_ticker
+        except Exception:  # noqa: BLE001
+            pass
+
     # Check in-process cache first
     key = _cache_key(ticker, period)
     with _STOCK_CACHE_LOCK:

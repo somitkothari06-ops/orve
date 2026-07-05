@@ -101,7 +101,7 @@ export default function Overview({ data }) {
         <Grid cols={4}>
           <GlassCard><Panel pad={16}><MiniStat caption="Intrinsic · base" num={blended.base} prefix={`${currency} `} /></Panel></GlassCard>
           <GlassCard><Panel pad={16}><MiniStat caption="Upside to base" num={blended.upside_pct_base} decimals={1} suffix="%" tone={blended.upside_pct_base >= 0 ? "up" : "down"} /></Panel></GlassCard>
-          <GlassCard><Panel pad={16}><MiniStat caption="Margin of safety" num={blended.margin_of_safety_pct} decimals={1} suffix="%" tone={blended.margin_of_safety_flag ? "accent" : "default"} /></Panel></GlassCard>
+          <GlassCard><Panel pad={16}><MiniStat caption="Discount to fair value" num={blended.margin_of_safety_pct} decimals={1} suffix="%" tone={blended.margin_of_safety_flag ? "accent" : "default"} /></Panel></GlassCard>
           <GlassCard><Panel pad={16}><MiniStat caption="Annualized vol" num={cone.annualized_volatility != null ? cone.annualized_volatility * 100 : null} decimals={1} suffix="%" /></Panel></GlassCard>
         </Grid>
       </StaggerChildren>

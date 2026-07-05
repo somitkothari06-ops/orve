@@ -697,7 +697,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           </motion.div>
         )}
 
-        {/* Margin of Safety */}
+        {/* Discount to Fair Value */}
         {mos.discount_pct != null && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
@@ -707,7 +707,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
             style={{ padding: 16 }}
           >
             <div className="flex items-center justify-between">
-              <span className="eyebrow" style={{ fontSize: 10 }}>Margin of Safety</span>
+              <span className="eyebrow" style={{ fontSize: 10 }}>Discount to Fair Value</span>
               <div className="flex items-center gap-4">
                 <span className="mono" style={{
                   fontSize: 16, fontWeight: 700,
@@ -722,6 +722,20 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
                 )}
               </div>
             </div>
+            {/* Upside to Fair Value: (fair − price) / price — Graham convention */}
+            {(() => {
+              const fair = primary?.per_share?.base;
+              const upsidePct = fair && price ? ((fair - price) / price) * 100 : null;
+              if (upsidePct == null) return null;
+              return (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
+                  <span style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em" }}>Upside to Fair Value</span>
+                  <span className="mono" style={{ fontSize: 13, fontWeight: 600, color: upsidePct >= 0 ? "var(--up)" : "var(--down)" }}>
+                    {upsidePct >= 0 ? "+" : ""}{fmtPct(upsidePct)}
+                  </span>
+                </div>
+              );
+            })()}
             {mos.note && (
               <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{mos.note}</div>
             )}
