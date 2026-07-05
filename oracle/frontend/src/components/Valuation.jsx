@@ -36,9 +36,7 @@ const SLIDERS_BY_METHOD = {
     { key: "cost_of_equity", label: "Cost of Equity", hint: "Required return for equity investors", min: 0.08, max: 0.20, step: 0.0025 },
     { key: "growth", label: "Dividend Growth", hint: "Perpetual dividend growth rate", min: 0.01, max: 0.10, step: 0.0025 },
   ],
-  sotp: [
-    { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital", min: 0.05, max: 0.20, step: 0.0025 },
-  ],
+  sotp: [], // SOTP is driven by segment inputs, not global sliders
 };
 // fallback for any method not listed above
 const SLIDERS_FALLBACK = [
@@ -416,7 +414,11 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         {showSliders && (
           <>
             <div className="hairline-b pb-4 mb-4">
-              {(SLIDERS_BY_METHOD[wb?.router?.primary_method || primaryMethod] || SLIDERS_FALLBACK).map((cfg) => (
+              {(SLIDERS_BY_METHOD[wb?.router?.primary_method || primaryMethod] || SLIDERS_FALLBACK).length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--ink-4)", lineHeight: 1.6, padding: "4px 0 8px" }}>
+                  Sum-of-the-parts is driven by segment inputs, not global sliders. Add segments below to compute a fair value.
+                </div>
+              ) : (SLIDERS_BY_METHOD[wb?.router?.primary_method || primaryMethod] || SLIDERS_FALLBACK).map((cfg) => (
                 <Slider
                   key={cfg.key}
                   config={cfg}
@@ -579,8 +581,8 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           );
         })()}
 
-        {/* Cross-Check Comparison */}
-        {comp.status && (
+        {/* Cross-Check Comparison — hide when primary and cross are identical */}
+        {comp.status && Math.abs((primary?.per_share?.base ?? 0) - (cross?.per_share?.base ?? 0)) >= 1 && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
