@@ -540,37 +540,44 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           </motion.div>
         )}
 
-        {/* Primary + Cross-Check Method Cards */}
-        <div className="grid grid-cols-2 gap-4">
-          {primary && (
-            <MethodCard
-              title={primary.label || router.primary_method || "Primary"}
-              value={primary.per_share?.base}
-              upside={upside(primary.per_share?.base)}
-              currency={cur}
-              delay={0.04}
-              subtitle={
-                primary.per_share
-                  ? `Bear ${cur}${fmtNum(primary.per_share.bear, 0)} – Bull ${cur}${fmtNum(primary.per_share.bull, 0)}`
-                  : null
-              }
-            />
-          )}
-          {cross && (
-            <MethodCard
-              title={cross.label || router.cross_check_method || "Cross-Check"}
-              value={cross.per_share?.base}
-              upside={upside(cross.per_share?.base)}
-              currency={cur}
-              delay={0.08}
-              subtitle={
-                cross.per_share
-                  ? `Bear ${cur}${fmtNum(cross.per_share.bear, 0)} – Bull ${cur}${fmtNum(cross.per_share.bull, 0)}`
-                  : null
-              }
-            />
-          )}
-        </div>
+        {/* Primary + Cross-Check Method Cards — hide cross-check if identical to primary */}
+        {(() => {
+          const primaryBase = primary?.per_share?.base;
+          const crossBase = cross?.per_share?.base;
+          const identical = primaryBase != null && crossBase != null && Math.abs(primaryBase - crossBase) < 1;
+          return (
+            <div className={identical ? "" : "grid grid-cols-2 gap-4"}>
+              {primary && (
+                <MethodCard
+                  title={primary.label || router.primary_method || "Primary"}
+                  value={primaryBase}
+                  upside={upside(primaryBase)}
+                  currency={cur}
+                  delay={0.04}
+                  subtitle={
+                    primary.per_share
+                      ? `Bear ${cur}${fmtNum(primary.per_share.bear, 0)} – Bull ${cur}${fmtNum(primary.per_share.bull, 0)}`
+                      : null
+                  }
+                />
+              )}
+              {cross && !identical && (
+                <MethodCard
+                  title={cross.label || router.cross_check_method || "Cross-Check"}
+                  value={crossBase}
+                  upside={upside(crossBase)}
+                  currency={cur}
+                  delay={0.08}
+                  subtitle={
+                    cross.per_share
+                      ? `Bear ${cur}${fmtNum(cross.per_share.bear, 0)} – Bull ${cur}${fmtNum(cross.per_share.bull, 0)}`
+                      : null
+                  }
+                />
+              )}
+            </div>
+          );
+        })()}
 
         {/* Cross-Check Comparison */}
         {comp.status && (
