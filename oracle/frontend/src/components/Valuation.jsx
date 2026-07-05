@@ -220,6 +220,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   const [narrativeLoading, setNarrativeLoading] = useState(false);
   const [narrativeError, setNarrativeError] = useState(null);
   const [showSliders, setShowSliders] = useState(false);
+  const [segments, setSegments] = useState([]);
   const [portfolioValue, setPortfolioValue] = useState(() => {
     try { return parseFloat(localStorage.getItem("orve_portfolio_value") || "") || null; } catch { return null; }
   });
@@ -228,8 +229,11 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   const debounce = useRef(null);
   const wbRef = useRef(null);
 
-  function withMethod(next) {
+  function withMethod(next, segs) {
     const method = wbRef.current?.router?.primary_method || primaryMethod;
+    if (method === "sotp") {
+      return { sotp: { segments: segs ?? segments } };
+    }
     const sliders = SLIDERS_BY_METHOD[method] || SLIDERS_FALLBACK;
     const relevant = {};
     for (const cfg of sliders) {
@@ -247,6 +251,10 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
       setWb(d);
       const method = d.router?.primary_method || "dcf";
       setPrimaryMethod(method);
+      if (method === "sotp") {
+        const savedSegs = d.primary?.assumptions?.segments;
+        if (savedSegs?.length) setSegments(savedSegs);
+      }
       const used = d.primary?.assumptions || {};
       const merged = { ...assumptions };
       // DCF
@@ -298,10 +306,24 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
     pushAssumptions({ ...assumptions, [key]: value });
   };
 
+  const pushSegments = useCallback((nextSegs) => {
+    setSegments(nextSegs);
+    if (debounce.current) clearTimeout(debounce.current);
+    debounce.current = setTimeout(async () => {
+      try {
+        const d = await recomputeValuation(ticker, withMethod(assumptions, nextSegs));
+        wbRef.current = d;
+        setWb(d);
+      } catch (e) {
+        setError(e?.response?.data?.detail || e.message);
+      }
+    }, 400);
+  }, [ticker, assumptions]);
+
   const handleSave = async () => {
     setSaving(true);
     try {
-      await saveAssumptions(ticker, withMethod(assumptions));
+      await saveAssumptions(ticker, withMethod(assumptions, segments));
     } catch (e) {
       setError(e?.response?.data?.detail || e.message);
     } finally {
@@ -470,7 +492,9 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         )}
         {!showSliders && (
           <div style={{ fontSize: 11, color: "var(--ink-4)", lineHeight: 1.5, padding: "4px 0" }}>
-            Click to adjust WACC, growth rates, and margins
+            {router.primary_method === "sotp"
+              ? `${segments.length} segment${segments.length !== 1 ? "s" : ""} configured — edit in the panel`
+              : "Click to adjust WACC, growth rates, and margins"}
           </div>
         )}
       </motion.div>
@@ -539,6 +563,73 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           >
             <span style={{ color: "#f6ad55", fontWeight: 700, flexShrink: 0 }}>⚠ Estimated defaults</span>
             <span>Run-rate EBITDA is grown from today at the sector rate and discounted at the sector WACC. Open <span className="mono" style={{ color: "var(--ink-2)" }}>Assumptions</span> to enter your own run-rate, year, and target multiple for a firm fair value.</span>
+          </motion.div>
+        )}
+
+        {/* ── SOTP Segment Builder ── */}
+        {router.primary_method === "sotp" && (
+          <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+            <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)" }}>SEGMENTS</div>
+                <button
+                  onClick={() => pushSegments([...segments, { name: "", metric_value: 0, metric_type: "ev_ebitda", comparable_multiple: 10 }])}
+                  style={{ fontSize: 11, color: "var(--cyan)", background: "none", border: "1px solid var(--cyan)44", borderRadius: 5, padding: "3px 10px", cursor: "pointer" }}
+                >
+                  + Add Segment
+                </button>
+              </div>
+              {segments.length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--ink-4)", lineHeight: 1.7, padding: "8px 0" }}>
+                  No segments yet. Add each business unit (e.g. Jio, Retail, O2C) with its EBITDA and a target multiple to compute a sum-of-the-parts fair value.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {/* header */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 110px 90px 80px 28px", gap: 8, fontSize: 10, color: "var(--ink-4)", letterSpacing: "0.06em", paddingBottom: 4, borderBottom: "1px solid var(--line)" }}>
+                    <span>BUSINESS UNIT</span><span>EBITDA (₹ Cr)</span><span>TYPE</span><span>MULTIPLE</span><span />
+                  </div>
+                  {segments.map((seg, i) => (
+                    <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 110px 90px 80px 28px", gap: 8, alignItems: "center" }}>
+                      <input
+                        value={seg.name}
+                        placeholder="e.g. Jio"
+                        onChange={e => { const s = [...segments]; s[i] = { ...s[i], name: e.target.value }; pushSegments(s); }}
+                        style={{ fontSize: 12, background: "var(--bg-elev)", border: "1px solid var(--line)", borderRadius: 5, padding: "5px 8px", color: "var(--ink)", width: "100%" }}
+                      />
+                      <input
+                        type="number"
+                        value={seg.metric_value || ""}
+                        placeholder="0"
+                        onChange={e => { const s = [...segments]; s[i] = { ...s[i], metric_value: parseFloat(e.target.value) || 0 }; pushSegments(s); }}
+                        style={{ fontSize: 12, background: "var(--bg-elev)", border: "1px solid var(--line)", borderRadius: 5, padding: "5px 8px", color: "var(--ink)", width: "100%" }}
+                      />
+                      <select
+                        value={seg.metric_type}
+                        onChange={e => { const s = [...segments]; s[i] = { ...s[i], metric_type: e.target.value }; pushSegments(s); }}
+                        style={{ fontSize: 11, background: "var(--bg-elev)", border: "1px solid var(--line)", borderRadius: 5, padding: "5px 6px", color: "var(--ink)", width: "100%" }}
+                      >
+                        <option value="ev_ebitda">EV/EBITDA</option>
+                        <option value="peer_pe">P/E</option>
+                        <option value="ev_sales">EV/Sales</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={seg.comparable_multiple || ""}
+                        placeholder="10"
+                        onChange={e => { const s = [...segments]; s[i] = { ...s[i], comparable_multiple: parseFloat(e.target.value) || 0 }; pushSegments(s); }}
+                        style={{ fontSize: 12, background: "var(--bg-elev)", border: "1px solid var(--line)", borderRadius: 5, padding: "5px 8px", color: "var(--ink)", width: "100%" }}
+                      />
+                      <button
+                        onClick={() => { const s = segments.filter((_, j) => j !== i); pushSegments(s); }}
+                        style={{ fontSize: 14, color: "var(--down)", background: "none", border: "none", cursor: "pointer", padding: 0, lineHeight: 1 }}
+                        title="Remove"
+                      >×</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </motion.div>
         )}
 
@@ -638,7 +729,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         )}
 
         {/* Sensitivity Analysis */}
-        {sensitivityRows.length > 0 && (
+        {sensitivityRows.length > 0 && maxSwing > 0.005 && (
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
