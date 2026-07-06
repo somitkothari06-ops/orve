@@ -278,9 +278,65 @@ def _today_ist() -> date:
     return (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
 
 
+# Rough calendar-day spans per yfinance period string, for DB-served windows.
+_PERIOD_DAYS = {
+    "1mo": 31, "3mo": 93, "6mo": 186, "1y": 366, "2y": 731,
+    "3y": 1097, "5y": 1827, "10y": 3653, "max": 36525,
+}
+
+
+def _period_start(period: str) -> str:
+    days = _PERIOD_DAYS.get(period, 731)
+    return (_today_ist() - timedelta(days=days)).isoformat()
+
+
+def resolve_isin(ticker: str, conn) -> str | None:
+    """Map a ticker like 'INFY.NS' to its ISIN using our own data. Prefers the
+    symbol_map master; falls back to the most recent eod_prices row for the
+    symbol. Returns None if we've never ingested it."""
+    sym = ticker.split(".")[0].upper()
+    row = conn.execute(
+        "SELECT isin FROM symbol_map WHERE symbol=? AND valid_to IS NULL LIMIT 1", (sym,)
+    ).fetchone()
+    if row:
+        return row[0]
+    row = conn.execute(
+        "SELECT isin FROM eod_prices WHERE symbol=? ORDER BY trade_date DESC LIMIT 1", (sym,)
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _price_history_from_db(ticker: str, period: str) -> pd.DataFrame | None:
+    """Adjusted history for `ticker` from our own DB, or None if we can't serve
+    it (unknown symbol / no rows) so the caller can fall back."""
+    conn = connect()
+    try:
+        isin = resolve_isin(ticker, conn)
+        if not isin:
+            return None
+        df = adjusted_history(isin, start=_period_start(period), conn=conn)
+        return df if df is not None and not df.empty else None
+    finally:
+        conn.close()
+
+
 def get_price_history(ticker: str, period: str = "2y") -> pd.DataFrame:
-    """Adjusted daily OHLCV (same shape yfinance.history returns). Phase 1
-    delegates to the fallback-aware fetch layer; Phase 2 serves from local DB."""
+    """Adjusted daily OHLCV (same shape yfinance.history returns).
+
+    When ORVE_PRICES_FROM_DB=1 (the Phase-2.6 flip), serve from our own ingested
+    market_data.db first and fall back to yfinance only on a miss. The flag is
+    OFF by default so nothing changes in production until we've validated the
+    DB series against yfinance — flipping it is a one-env-var switch, no code
+    change and no caller change.
+    """
+    if os.getenv("ORVE_PRICES_FROM_DB") == "1":
+        try:
+            df = _price_history_from_db(ticker, period)
+            if df is not None:
+                logger.info("get_price_history: served %s from market_data.db", ticker)
+                return df
+        except Exception as exc:  # noqa: BLE001 — never let DB issues break prices
+            logger.warning("DB price serve failed for %s: %s — falling back", ticker, exc)
     return fetch.price_history(ticker, period, use_session=True, auto_adjust=True)
 
 
