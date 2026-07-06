@@ -33,10 +33,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 import requests
-import yfinance as yf
 from sqlalchemy import Column, DateTime, Float, String, text
 from sqlalchemy.orm import Session
 
+from app.data import store
 from app.db.models import Base
 from app.db.session import SessionLocal, engine, init_db
 
@@ -100,7 +100,7 @@ def _fetch_nse_tickers() -> list[str]:
 def _fetch_ticker_meta(ticker: str) -> dict | None:
     """Return {ticker, sector, industry, market_cap} or None on failure/micro-cap."""
     try:
-        info = yf.Ticker(ticker).info
+        info = store.ticker_info(ticker, use_session=False)
         name = info.get("shortName") or info.get("longName")
         mcap = info.get("marketCap")
         if not name or not mcap:
@@ -188,7 +188,7 @@ def _universe_needs_rebuild(session: Session) -> bool:
         else:
             last_updated = last_updated_str
         # Compare both as naive UTC
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         if last_updated.tzinfo is not None:
             last_updated = last_updated.replace(tzinfo=None)
         age_days = (now - last_updated).days
