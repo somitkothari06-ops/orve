@@ -51,6 +51,18 @@ from app.technicals.calibration import calibration_summary, log_cone_observation
 
 router = APIRouter()
 
+
+@router.get("/data-status")
+def data_status():
+    """Market-data freshness for the global 'Data as of …' banner."""
+    from app.data import store
+    try:
+        last = store.last_ingested_date()
+    except Exception:  # noqa: BLE001 — never 500 the banner
+        last = None
+    return {"last_ingested_date": last}
+
+
 from app.api.cache import cache, TTL_ANALYZE, TTL_PEERS, TTL_EARNINGS, TTL_MACRO, TTL_BIZ, TTL_HOLDING, TTL_QUOTE, TTL_BULK, TTL_OPTIONS
 from app.data.bulk_deals import get_bulk_deals
 from app.data.options import get_options_chain

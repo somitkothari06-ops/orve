@@ -43,6 +43,10 @@ export async function searchTickers(query) {
     const { data } = await client.get("/search", { params: { q: query } });
     return data.results;
 }
+export async function getDataStatus() {
+    const { data } = await client.get("/data-status");
+    return data;
+}
 export async function analyze(ticker, weights) {
     const { data } = await client.post("/analyze", { ticker, weights });
     return data;

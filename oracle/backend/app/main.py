@@ -48,7 +48,15 @@ app.include_router(veda_router)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    """Liveness + market-data freshness. `last_ingested_date` lets the frontend
+    show a global 'Data as of …' banner and lets us spot a stalled ingest."""
+    last = None
+    try:
+        from app.data import store
+        last = store.last_ingested_date()
+    except Exception:  # noqa: BLE001 — health must never 500
+        last = None
+    return {"status": "ok", "last_ingested_date": last}
 
 
 # --- Serve the built frontend (single-service production deploy) -------------

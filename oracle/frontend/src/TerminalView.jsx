@@ -4,7 +4,7 @@ import {
   Search, Globe, Star, Brain, BookOpen,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen } from "./api";
+import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen, getDataStatus } from "./api";
 import { supabase } from "./lib/supabase";
 import Snapshot from "./components/Snapshot";
 import Overview from "./components/Overview";
@@ -277,6 +277,35 @@ function NeuralBackground() {
       position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none",
       width: "100vw", height: "100vh",
     }} />
+  );
+}
+
+// Global "Data as of …" freshness chip — reads /api/data-status once on mount.
+// Silent (renders nothing) until the pipeline is live and reporting a date.
+function DataFreshness() {
+  const [asOf, setAsOf] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    getDataStatus()
+      .then(d => { if (alive) setAsOf(d?.last_ingested_date ?? null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  if (!asOf) return null;
+  let label = asOf;
+  try {
+    label = new Date(asOf + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  } catch { /* keep ISO */ }
+  return (
+    <span title={`Market data current as of ${asOf} (last exchange close ingested)`}
+      style={{
+        display: "inline-flex", alignItems: "center", gap: 6,
+        fontSize: 11, fontFamily: "var(--mono)", color: "var(--ink-4)",
+        letterSpacing: "0.04em", whiteSpace: "nowrap",
+      }}>
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--up)", display: "inline-block" }} />
+      Data as of {label}
+    </span>
   );
 }
 
@@ -643,6 +672,7 @@ export default function TerminalView() {
             }}>
             ORVE
           </motion.span>
+          <DataFreshness />
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <TickerSearch onSearch={loadTicker} onOpenChange={setSearchOpen} />
