@@ -54,6 +54,10 @@ UDIFF_START = date(2024, 7, 8)
 
 _UDIFF_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{yyyymmdd}_F_0000.csv.zip"
 _LEGACY_URL = "https://nsearchives.nseindia.com/content/historical/EQUITIES/{yyyy}/{mon}/cm{dd}{mon}{yyyy}bhav.csv.zip"
+# Delivery % lives in a SEPARATE plain-CSV file, not the bhavcopy. This is the
+# security-wise delivery-position report (DELIV_QTY/DELIV_PER by symbol+series).
+# It's merged into the price rows by (symbol, series); absent -> delivery NULL.
+_DELIVERY_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
 _TIMEOUT = 60
@@ -254,6 +258,65 @@ def download_bhavcopy(target: date, session=None) -> tuple[str | None, str]:
                 pass
 
 
+def parse_delivery(csv_text: str) -> dict[tuple[str, str], tuple[int | None, float | None]]:
+    """Parse sec_bhavdata_full into {(symbol, series): (deliv_qty, deliv_pct)}.
+
+    NSE's header has leading spaces (' DELIV_QTY', ' DELIV_PER', ' SERIES') and
+    uses '-' for rows without a delivery figure — `_get`/`_f` already normalise
+    both, so a missing/dash delivery becomes None (NULL), never 0.
+    """
+    import csv
+    out: dict[tuple[str, str], tuple[int | None, float | None]] = {}
+    reader = csv.DictReader(io.StringIO(csv_text))
+    for r in reader:
+        sym = (_get(r, "SYMBOL") or "").strip().upper()
+        if not sym:
+            continue
+        srs = (_get(r, "SERIES") or "").strip().upper()
+        out[(sym, srs)] = (_i(_get(r, "DELIV_QTY")), _f(_get(r, "DELIV_PER")))
+    return out
+
+
+def download_delivery(target: date, session=None) -> dict[tuple[str, str], tuple[int | None, float | None]]:
+    """Fetch + parse the delivery report for `target`. Returns {} on any failure
+    — delivery is enrichment and must never block the price ingest (older dates
+    and holidays simply won't have this file)."""
+    own = session is None
+    if own:
+        session = _nse_session()
+    try:
+        url = _DELIVERY_URL.format(ddmmyyyy=target.strftime("%d%m%Y"))
+        try:
+            resp = session.get(url, headers=_HEADERS, timeout=_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("delivery download error %s: %s", url, exc)
+            return {}
+        if getattr(resp, "status_code", 0) != 200:
+            return {}
+        text = resp.content.decode("utf-8", errors="replace")
+        # An HTML error page won't parse into symbol keys — parse_delivery just
+        # returns {} for it, which is the safe outcome.
+        return parse_delivery(text)
+    finally:
+        if own:
+            try:
+                session.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def merge_delivery(rows: list[EodRow], delivery: dict) -> int:
+    """Fill delivery_qty/delivery_pct on rows from a delivery map. Returns the
+    number of rows enriched."""
+    n = 0
+    for r in rows:
+        hit = delivery.get((r.symbol, r.series))
+        if hit is not None:
+            r.delivery_qty, r.delivery_pct = hit
+            n += 1
+    return n
+
+
 def _udiff_url(d: date) -> str:
     return _UDIFF_URL.format(yyyymmdd=d.strftime("%Y%m%d"))
 
@@ -300,6 +363,7 @@ def ingest_nse(
     retries: int = 3,
     backoff=_RETRY_BACKOFF,
     sleep=time.sleep,
+    fetch_delivery=download_delivery,
 ) -> str:
     """Ingest one date. Returns status: 'SUCCESS' | 'EMPTY' | 'FAILED'.
 
@@ -324,9 +388,17 @@ def ingest_nse(
                                    target, len(rows), MIN_ROWS)
                     csv_text = None  # fall through to retry/holiday logic
                 else:
+                    # Enrich with delivery % from the separate report (best-effort).
+                    try:
+                        deliv = fetch_delivery(target, session=session)
+                    except Exception as exc:  # noqa: BLE001 — never block prices
+                        logger.warning("delivery fetch failed for %s: %s", target, exc)
+                        deliv = {}
+                    enriched = merge_delivery(rows, deliv) if deliv else 0
                     n = upsert_rows(rows, source="NSE", conn=conn)
                     log_ingest(conn, job, target, "SUCCESS", n, None)
-                    logger.info("bhavcopy %s: ingested %d rows (%s)", target, n, fmt)
+                    logger.info("bhavcopy %s: ingested %d rows (%s), %d with delivery",
+                                target, n, fmt, enriched)
                     return "SUCCESS"
 
             # No valid file. Weekend/holiday → expected empty.

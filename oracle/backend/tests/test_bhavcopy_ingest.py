@@ -117,7 +117,7 @@ def test_upsert_replaces_on_rerun():
 def test_ingest_success_writes_rows_and_log(monkeypatch):
     conn = _mem_conn()
     monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(1200), "udiff"))
-    status = bc.ingest_nse(date(2026, 7, 3), conn=conn)
+    status = bc.ingest_nse(date(2026, 7, 3), conn=conn, fetch_delivery=lambda t, session=None: {})
     assert status == "SUCCESS"
     assert conn.execute("SELECT COUNT(*) FROM eod_prices").fetchone()[0] == 1200
     log = conn.execute("SELECT status, rows FROM ingest_log").fetchone()
@@ -149,7 +149,7 @@ def test_muhurat_file_on_holiday_is_ingested(monkeypatch):
     """Diwali is a holiday, but a muhurat session produces a real file — trust it."""
     conn = _mem_conn()
     monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(1100), "udiff"))
-    status = bc.ingest_nse(date(2026, 11, 9), conn=conn)  # Diwali 2026 (holiday)
+    status = bc.ingest_nse(date(2026, 11, 9), conn=conn, fetch_delivery=lambda t, session=None: {})  # Diwali 2026 (holiday)
     assert status == "SUCCESS"
     assert conn.execute("SELECT COUNT(*) FROM eod_prices").fetchone()[0] == 1100
 
@@ -217,3 +217,42 @@ def test_backfill_counts_failures():
     summary = bc.backfill(date(2026, 7, 6), date(2026, 7, 6), conn=conn,
                           ingest=fake_ingest, sleep=lambda s: None)
     assert summary["FAILED"] == 1
+
+
+# ── delivery merge (sec_bhavdata_full) ────────────────────────────────────────
+
+def _delivery_csv():
+    # NSE's real header has leading spaces on most columns; replicate that.
+    header = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, DELIV_QTY, DELIV_PER")
+    return "\n".join([
+        header,
+        "SYM0, EQ, 03-JUL-2026, 98, 120000, 60.5",
+        "SYM1, EQ, 03-JUL-2026, 98, -, -",          # dash -> NULL, not 0
+    ]) + "\n"
+
+
+def test_parse_delivery_handles_leading_spaces_and_dashes():
+    d = bc.parse_delivery(_delivery_csv())
+    assert d[("SYM0", "EQ")] == (120000, 60.5)
+    assert d[("SYM1", "EQ")] == (None, None)  # '-' delivery stays NULL
+
+
+def test_merge_delivery_fills_rows():
+    rows = bc.parse_udiff(_udiff_csv(2, with_delivery=False), date(2026, 7, 3))
+    d = bc.parse_delivery(_delivery_csv())
+    n = bc.merge_delivery(rows, d)
+    assert n == 2
+    r0 = [r for r in rows if r.symbol == "SYM0"][0]
+    assert r0.delivery_qty == 120000 and r0.delivery_pct == 60.5
+
+
+def test_ingest_merges_delivery_end_to_end(monkeypatch):
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(1200, with_delivery=False), "udiff"))
+    delivery = {("SYM0", "EQ"): (99999, 77.7)}
+    bc.ingest_nse(date(2026, 7, 3), conn=conn, fetch_delivery=lambda t, session=None: delivery)
+    pct = conn.execute("SELECT delivery_pct FROM eod_prices WHERE symbol='SYM0'").fetchone()[0]
+    assert pct == 77.7
+    # a symbol not in the delivery map stays NULL
+    other = conn.execute("SELECT delivery_pct FROM eod_prices WHERE symbol='SYM1'").fetchone()[0]
+    assert other is None
