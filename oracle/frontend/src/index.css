@@ -303,8 +303,8 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .frosted-dock {
   position: fixed; left: 0; right: 0; bottom: max(16px, env(safe-area-inset-bottom));
   margin-inline: auto; z-index: 40; display: flex; align-items: center;
-  justify-content: flex-start; gap: 2px;
-  width: min(960px, calc(100vw - 24px)); min-height: 60px;
+  justify-content: center; gap: 2px;
+  width: fit-content; max-width: calc(100vw - 24px); min-height: 60px;
   padding: 6px 10px; border: 1px solid var(--glass-border); border-radius: 999px;
   background: var(--glass-fill); backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
