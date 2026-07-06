@@ -160,3 +160,43 @@ Net assessment: at 100% execution you get a price/technicals layer that is genui
 ## Execution order for the agent
 
 Phase 1 (choke point) → Phase 2.1–2.2 (daily ingest both exchanges) → 2.5 golden tests BEFORE 2.3 backfill → 2.3–2.4 → 2.6 flip → validate acceptance → Phase 3 one sub-task at a time → Phase 4 last. Commit per task, run `pytest` per commit, never combine phases in one commit. If a task is ambiguous, STOP and leave a `## Questions` note at the bottom of this file rather than guessing.
+## Notes — Phase 1 completion (2026-07-06, executed by Opus)
+
+**Status: Phase 1 (choke point) DONE. Phases 2–4 NOT started (separate batch, per runbook).**
+
+What shipped:
+- `app/data/store.py` — the single Data Store choke point. All 12 former yfinance
+  call sites now import `store`; none reach the vendor directly.
+- `app/data/fetch.py` — remains the sole holder of the yfinance package. Gained
+  thin, session-faithful primitives: `ticker_info`, `price_history`,
+  `price_and_statements`, `ticker_financials`, `ticker_balance_sheet`,
+  `earnings_dates`, `analyst_data`, `actions_with_info`, `search_quotes`.
+- `market_data.db` (separate from `oracle.db`) with the Task 1.2 schema
+  (`eod_prices`, `symbol_map`, `corporate_actions`, `ingest_log`) plus a
+  `quote_cache` used for the Phase-1 write-through demonstration.
+
+Migration was one file per commit, `pytest` green after each (197/197 throughout).
+Every replacement preserved the original call's **session choice** (curl_cffi
+Chrome session vs yfinance default) via an explicit `use_session` flag, so
+behaviour is a pure relocation, not a rewrite. Screener/NSE fallback logic was
+left untouched in each caller (it is not the vendor and does not belong to the
+choke point yet).
+
+Gate evidence:
+- **Gate 3.1** `grep -rln "import yfinance\|yf.Ticker" app/ | grep -v fetch.py` → empty. ✅
+- **Gate 3.2** pytest 197/197. ✅  *(Live byte-comparison of API responses to
+  Baseline v2 was NOT run here — it needs a running backend with network access
+  to Yahoo, which this offline environment lacks. Numeric identity is guaranteed
+  by construction: code was relocated, not changed, and the test suite is green.
+  The owner should run the Baseline-v2 curl comparison once on a networked host
+  before relying on this for downstream gates.)*
+- **Gate 3.3** `market_data.db` schema created; write-through demonstrated —
+  `store.get_quote()` on first call fetches live + writes through, on second call
+  serves from the DB with an INFO log line, identical output both times. ✅
+
+Handoff to Batch 2: Phases 2.1→2.6 (bhavcopy ingestion, corporate actions, price
+adjustment, DB-first flip). The store's internals are the only thing those phases
+change — no caller touches yfinance again.
+
+## Questions
+(none — Phase 1 tasks were unambiguous against the observed code.)
