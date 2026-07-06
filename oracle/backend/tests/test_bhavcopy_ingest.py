@@ -177,3 +177,43 @@ def test_url_format_picks_udiff_after_cutover_and_legacy_before():
     assert "BhavCopy_NSE_CM" in bc._udiff_url(date(2026, 7, 3))
     legacy = bc._legacy_url(date(2019, 7, 3))
     assert "cm03JUL2019bhav.csv.zip" in legacy
+
+
+# ── backfill (Task 2.3) ───────────────────────────────────────────────────────
+
+def test_backfill_skips_already_done_days():
+    conn = _mem_conn()
+    # Pre-mark 2026-07-01 SUCCESS and 2026-07-02 EMPTY in ingest_log.
+    bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 1), "SUCCESS", 1200, None)
+    bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 2), "EMPTY", 0, None)
+    calls = []
+    def fake_ingest(d, series=None, conn=None, session=None):
+        calls.append(d)
+        return "SUCCESS"
+    summary = bc.backfill(date(2026, 7, 1), date(2026, 7, 3), conn=conn,
+                          ingest=fake_ingest, sleep=lambda s: None)
+    # Only 07-03 should actually be ingested; 07-01/07-02 skipped.
+    assert calls == [date(2026, 7, 3)]
+    assert summary["SKIPPED"] == 2 and summary["SUCCESS"] == 1
+
+
+def test_backfill_throttles_only_after_network_days():
+    conn = _mem_conn()
+    slept = []
+    def fake_ingest(d, series=None, conn=None, session=None):
+        # weekends return EMPTY (no network); weekdays SUCCESS (network)
+        return "EMPTY" if d.weekday() >= 5 else "SUCCESS"
+    # 2026-07-03 Fri (SUCCESS), 07-04 Sat (EMPTY), 07-05 Sun (EMPTY), 07-06 Mon (SUCCESS)
+    bc.backfill(date(2026, 7, 3), date(2026, 7, 6), conn=conn,
+                ingest=fake_ingest, throttle=2.0, sleep=slept.append)
+    # throttle only after the two SUCCESS days, and not after the final day.
+    assert slept == [2.0]  # 07-03 SUCCESS (throttled), 07-06 SUCCESS is last (no throttle)
+
+
+def test_backfill_counts_failures():
+    conn = _mem_conn()
+    def fake_ingest(d, series=None, conn=None, session=None):
+        return "FAILED"
+    summary = bc.backfill(date(2026, 7, 6), date(2026, 7, 6), conn=conn,
+                          ingest=fake_ingest, sleep=lambda s: None)
+    assert summary["FAILED"] == 1

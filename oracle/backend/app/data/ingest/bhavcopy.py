@@ -40,7 +40,7 @@ import sys
 import time
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.data import store
 from app.data.nse_calendar import is_nse_holiday
@@ -67,6 +67,7 @@ DEFAULT_SERIES = frozenset({"EQ", "BE", "SM", "ST"})
 MIN_ROWS = 1000
 
 _RETRY_BACKOFF = (30, 120, 600)  # seconds — 30s, 2m, 10m
+_ONE_DAY = timedelta(days=1)
 
 
 @dataclass
@@ -348,15 +349,78 @@ def ingest_nse(
             conn.close()
 
 
+def _already_done(conn, job: str, target: date) -> bool:
+    """True if this date already has a SUCCESS or EMPTY entry in ingest_log —
+    the basis for a resumable backfill (re-running skips completed days)."""
+    row = conn.execute(
+        "SELECT 1 FROM ingest_log WHERE job=? AND target_date=? AND status IN ('SUCCESS','EMPTY') LIMIT 1",
+        (job, target.isoformat()),
+    ).fetchone()
+    return row is not None
+
+
+def backfill(
+    start: date,
+    end: date,
+    *,
+    series: frozenset[str] = DEFAULT_SERIES,
+    conn=None,
+    session=None,
+    throttle: float = 2.0,
+    sleep=time.sleep,
+    ingest=ingest_nse,
+) -> dict:
+    """Backfill [start, end] inclusive. Skips days already SUCCESS/EMPTY in
+    ingest_log (resumable), throttles between network days, and returns a
+    summary count by status. Weekends/known holidays are cheap (EMPTY), so the
+    loop walks every calendar day and lets ingest_nse classify each.
+    """
+    own_conn = conn is None
+    if own_conn:
+        conn = store.connect()
+    job = "nse_bhavcopy"
+    summary = {"SUCCESS": 0, "EMPTY": 0, "FAILED": 0, "SKIPPED": 0}
+    try:
+        d = start
+        while d <= end:
+            if _already_done(conn, job, d):
+                summary["SKIPPED"] += 1
+                d += _ONE_DAY
+                continue
+            status = ingest(d, series=series, conn=conn, session=session)
+            summary[status] = summary.get(status, 0) + 1
+            # Only pause after a real network fetch (SUCCESS/FAILED); weekend/
+            # holiday EMPTYs that never hit the network don't need throttling.
+            if status in ("SUCCESS", "FAILED") and d < end:
+                sleep(throttle)
+            d += _ONE_DAY
+        logger.info("backfill %s..%s: %s", start, end, summary)
+        return summary
+    finally:
+        if own_conn:
+            conn.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    ap = argparse.ArgumentParser(description="Ingest one day's NSE bhavcopy into market_data.db")
-    ap.add_argument("--date", required=True, help="trade date YYYY-MM-DD")
+    ap = argparse.ArgumentParser(description="Ingest NSE bhavcopy into market_data.db")
+    ap.add_argument("--date", help="single trade date YYYY-MM-DD")
+    ap.add_argument("--from", dest="from_date", help="backfill start YYYY-MM-DD (with --to)")
+    ap.add_argument("--to", dest="to_date", help="backfill end YYYY-MM-DD (with --from)")
     ap.add_argument("--series", default=None, help="comma-separated series allowlist (default EQ,BE,SM,ST)")
     args = ap.parse_args(argv)
 
-    target = datetime.strptime(args.date, "%Y-%m-%d").date()
     series = frozenset(s.strip().upper() for s in args.series.split(",")) if args.series else DEFAULT_SERIES
+
+    if args.from_date and args.to_date:
+        start = datetime.strptime(args.from_date, "%Y-%m-%d").date()
+        end = datetime.strptime(args.to_date, "%Y-%m-%d").date()
+        summary = backfill(start, end, series=series)
+        return 0 if summary.get("FAILED", 0) == 0 else 1
+
+    if not args.date:
+        ap.error("provide --date, or --from and --to")
+    target = datetime.strptime(args.date, "%Y-%m-%d").date()
     status = ingest_nse(target, series=series)
     return 0 if status in ("SUCCESS", "EMPTY") else 1
 
