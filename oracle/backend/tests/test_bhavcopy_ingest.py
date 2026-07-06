@@ -1,0 +1,179 @@
+"""NSE bhavcopy ingester tests (Spec 3 Phase 2.1). Fully offline — network
+downloads are mocked; parsers run against synthetic UDiFF and legacy fixtures.
+
+These cover the edge cases the spec calls out: dual-format parsing, delivery
+NULL-vs-0, series filtering, idempotent upsert, holiday/weekend EMPTY, trading-
+day FAILED-after-retries, muhurat (file exists on a holiday), sub-threshold
+row counts, and HTML-error-page-as-zip.
+"""
+
+import io
+import sqlite3
+import zipfile
+from datetime import date
+
+from app.data import store
+from app.data.ingest import bhavcopy as bc
+
+
+# ── fixtures ──────────────────────────────────────────────────────────────────
+
+def _udiff_csv(n_rows: int = 3, with_delivery: bool = True) -> str:
+    header = ("TradDt,BizDt,Sgmt,ISIN,TckrSymb,SctySrs,OpnPric,HghPric,LwPric,"
+              "ClsPric,LastPric,PrvsClsgPric,TtlTradgVol,TtlTrfVal,DelvQty,DelvPer")
+    lines = [header]
+    for i in range(n_rows):
+        deliv = "50000,45.5" if with_delivery else ","
+        lines.append(
+            f"2026-07-03,2026-07-03,CM,INE00{i:04d}01,SYM{i},EQ,"
+            f"100.0,110.0,99.0,105.0,105.0,98.0,200000,21000000,{deliv}"
+        )
+    # a derivative / non-EQ row that must be filtered out
+    lines.append("2026-07-03,2026-07-03,CM,INE9999901,FUTX,FUT,1,1,1,1,1,1,1,1,,")
+    return "\n".join(lines) + "\n"
+
+
+def _legacy_csv(n_rows: int = 3) -> str:
+    header = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN"
+    lines = [header]
+    for i in range(n_rows):
+        lines.append(f"SYM{i},EQ,100,110,99,105,105,98,200000,21000000,03-JUL-2019,1500,INE00{i:04d}01")
+    lines.append("SYMX,BE,10,10,10,10,10,10,100,1000,03-JUL-2019,5,INE9999901")  # BE kept
+    lines.append("NIFTYFUT,FUTIDX,1,1,1,1,1,1,1,1,03-JUL-2019,1,INEZZZZ01")       # dropped
+    return "\n".join(lines) + "\n"
+
+
+def _mem_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    store.ensure_schema(conn)
+    return conn
+
+
+def _zip_bytes(csv_text: str, name: str = "bhav.csv") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(name, csv_text)
+    return buf.getvalue()
+
+
+# ── parser tests ──────────────────────────────────────────────────────────────
+
+def test_parse_udiff_maps_columns_and_filters_series():
+    rows = bc.parse_udiff(_udiff_csv(3), date(2026, 7, 3))
+    assert len(rows) == 3  # FUT row filtered out
+    r = rows[0]
+    assert r.symbol == "SYM0" and r.series == "EQ"
+    assert r.isin == "INE00000001"
+    assert r.trade_date == "2026-07-03"
+    assert r.close == 105.0 and r.prev_close == 98.0
+    assert r.volume == 200000 and r.turnover == 21000000.0
+    assert r.delivery_qty == 50000 and r.delivery_pct == 45.5
+
+
+def test_parse_udiff_missing_delivery_is_null_not_zero():
+    rows = bc.parse_udiff(_udiff_csv(2, with_delivery=False), date(2026, 7, 3))
+    assert all(r.delivery_qty is None and r.delivery_pct is None for r in rows)
+
+
+def test_parse_legacy_maps_columns_and_keeps_eq_and_be():
+    rows = bc.parse_legacy(_legacy_csv(3), date(2019, 7, 3))
+    assert len(rows) == 4  # 3 EQ + 1 BE, FUTIDX dropped
+    eq = [r for r in rows if r.symbol == "SYM0"][0]
+    assert eq.close == 105.0 and eq.prev_close == 98.0
+    assert eq.isin == "INE00000001"
+    assert eq.delivery_qty is None and eq.delivery_pct is None  # legacy has no delivery
+
+
+def test_isin_falls_back_to_symbol_when_absent():
+    csv_text = ("TradDt,ISIN,TckrSymb,SctySrs,ClsPric\n"
+                "2026-07-03,,ABC,EQ,100\n")
+    rows = bc.parse_udiff(csv_text, date(2026, 7, 3))
+    assert rows[0].isin == "ABC"
+
+
+# ── persistence / idempotency ─────────────────────────────────────────────────
+
+def test_upsert_is_idempotent():
+    conn = _mem_conn()
+    rows = bc.parse_udiff(_udiff_csv(5), date(2026, 7, 3))
+    bc.upsert_rows(rows, "NSE", conn)
+    bc.upsert_rows(rows, "NSE", conn)  # second run must not duplicate
+    n = conn.execute("SELECT COUNT(*) FROM eod_prices").fetchone()[0]
+    assert n == 5
+
+
+def test_upsert_replaces_on_rerun():
+    conn = _mem_conn()
+    rows = bc.parse_udiff(_udiff_csv(1), date(2026, 7, 3))
+    bc.upsert_rows(rows, "NSE", conn)
+    rows[0].close = 999.0
+    bc.upsert_rows(rows, "NSE", conn)
+    close = conn.execute("SELECT close FROM eod_prices").fetchone()[0]
+    assert close == 999.0
+
+
+# ── orchestration: SUCCESS / EMPTY / FAILED / muhurat ─────────────────────────
+
+def test_ingest_success_writes_rows_and_log(monkeypatch):
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(1200), "udiff"))
+    status = bc.ingest_nse(date(2026, 7, 3), conn=conn)
+    assert status == "SUCCESS"
+    assert conn.execute("SELECT COUNT(*) FROM eod_prices").fetchone()[0] == 1200
+    log = conn.execute("SELECT status, rows FROM ingest_log").fetchone()
+    assert log == ("SUCCESS", 1200)
+
+
+def test_ingest_empty_on_holiday(monkeypatch):
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (None, "udiff"))
+    # 2026-08-15 Independence Day (a Saturday too) — definitely a holiday
+    status = bc.ingest_nse(date(2026, 8, 15), conn=conn)
+    assert status == "EMPTY"
+    assert conn.execute("SELECT status FROM ingest_log").fetchone()[0] == "EMPTY"
+
+
+def test_ingest_failed_on_trading_day_after_retries(monkeypatch):
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (None, "udiff"))
+    slept = []
+    # 2026-07-03 is a Friday, not a known holiday → should retry then FAIL
+    status = bc.ingest_nse(date(2026, 7, 3), conn=conn, retries=3,
+                           backoff=(0, 0, 0), sleep=slept.append)
+    assert status == "FAILED"
+    assert len(slept) == 2  # retried twice before the 3rd (final) attempt
+    assert conn.execute("SELECT status FROM ingest_log").fetchone()[0] == "FAILED"
+
+
+def test_muhurat_file_on_holiday_is_ingested(monkeypatch):
+    """Diwali is a holiday, but a muhurat session produces a real file — trust it."""
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(1100), "udiff"))
+    status = bc.ingest_nse(date(2026, 11, 9), conn=conn)  # Diwali 2026 (holiday)
+    assert status == "SUCCESS"
+    assert conn.execute("SELECT COUNT(*) FROM eod_prices").fetchone()[0] == 1100
+
+
+def test_subthreshold_rowcount_on_trading_day_fails(monkeypatch):
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (_udiff_csv(10), "udiff"))
+    status = bc.ingest_nse(date(2026, 7, 3), conn=conn, retries=1, backoff=(0,), sleep=lambda s: None)
+    assert status == "FAILED"  # 10 rows < MIN_ROWS → invalid
+
+
+# ── download validation ───────────────────────────────────────────────────────
+
+def test_extract_csv_rejects_html_error_page():
+    html = b"<html><body>Access Denied</body></html>"
+    assert bc._extract_csv(html) is None  # not a zip
+
+
+def test_extract_csv_reads_csv_from_zip():
+    z = _zip_bytes("a,b\n1,2\n")
+    assert bc._extract_csv(z) == "a,b\n1,2\n"
+
+
+def test_url_format_picks_udiff_after_cutover_and_legacy_before():
+    assert "BhavCopy_NSE_CM" in bc._udiff_url(date(2026, 7, 3))
+    legacy = bc._legacy_url(date(2019, 7, 3))
+    assert "cm03JUL2019bhav.csv.zip" in legacy

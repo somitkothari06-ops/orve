@@ -102,6 +102,19 @@ def market_db_path() -> Path:
     return _MARKET_DB_PATH
 
 
+def connect() -> sqlite3.Connection:
+    """Public handle to market_data.db with the schema ensured. Used by the
+    ingestion jobs (Phase 2) and anything that reads/writes the local tables."""
+    return _conn()
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Create the market-data schema on an arbitrary connection (e.g. a test's
+    temp DB). Idempotent — every table is CREATE TABLE IF NOT EXISTS."""
+    conn.executescript(_SCHEMA_DDL)
+    conn.commit()
+
+
 # ── Typed return shapes (Task 1.1). Every datum carries as_of + source. ────────
 
 @dataclass
