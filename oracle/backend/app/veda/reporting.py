@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import sqrt
 
-import yfinance as yf
+from app.data import store
 
 VARIANCE_THRESHOLD_PCT = 2.0  # Flag moves above this
 BANK_RATE = 6.5  # Indian bank rate %
@@ -162,8 +162,7 @@ class MacroReport:
 
 def _current_price(ticker: str) -> float | None:
     try:
-        t = yf.Ticker(ticker)
-        hist = t.history(period="5d")
+        hist = store.price_history(ticker, "5d", use_session=False)
         if not hist.empty:
             return float(hist["Close"].iloc[-1])
     except Exception:
@@ -173,8 +172,7 @@ def _current_price(ticker: str) -> float | None:
 
 def _price_move(ticker: str, company_name: str | None = None) -> PriceMove | None:
     try:
-        t = yf.Ticker(ticker)
-        hist = t.history(period="5d")
+        hist = store.price_history(ticker, "5d", use_session=False)
         if hist.empty or len(hist) < 2:
             return None
         prev_close = float(hist["Close"].iloc[-2])
@@ -289,8 +287,7 @@ def build_eow_report(
 
     weekly_return = ((portfolio_value / total_cost) - 1) * 100 if total_cost > 0 else None
 
-    nifty = yf.Ticker(NIFTY_TICKER)
-    nifty_hist = nifty.history(period="1wk")
+    nifty_hist = store.price_history(NIFTY_TICKER, "1wk", use_session=False)
     nifty_weekly = None
     if not nifty_hist.empty and len(nifty_hist) >= 2:
         nifty_weekly = ((nifty_hist["Close"].iloc[-1] / nifty_hist["Close"].iloc[0]) - 1) * 100
@@ -333,7 +330,7 @@ def build_eow_report(
 
 def _fetch_price(ticker: str) -> float | None:
     try:
-        hist = yf.Ticker(ticker).history(period="5d")
+        hist = store.price_history(ticker, "5d", use_session=False)
         return float(hist["Close"].iloc[-1]) if not hist.empty else None
     except Exception:
         return None
