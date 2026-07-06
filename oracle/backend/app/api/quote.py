@@ -11,7 +11,7 @@ when yfinance returns nothing — the same resilience the /analyze path has.
 from __future__ import annotations
 import logging
 
-import yfinance as yf
+from app.data import store
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +53,7 @@ def get_quote(ticker: str) -> dict:
     """Return a lightweight quote dict for one ticker. Never raises —
     returns fetch_failed=True on any error so the caller can handle it."""
     try:
-        from app.data.fetch import _YF_SESSION
-        info = yf.Ticker(ticker, session=_YF_SESSION).info
+        info = store.ticker_info(ticker, use_session=True)
         if not info or not (info.get("currentPrice") or info.get("regularMarketPrice")):
             raise ValueError("empty yfinance info")
 
