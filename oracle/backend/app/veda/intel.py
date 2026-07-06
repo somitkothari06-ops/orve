@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timezone
 from dataclasses import dataclass, asdict
 
-import yfinance as yf
+from app.data import store
 
 from app.db.session import get_session
 from app.db.models import VedaRankingSnapshot
@@ -123,10 +123,19 @@ class ValuationBand:
 
 def _compute_bands(ticker: str, period: str, years: int) -> dict:
     """Compute PE and PB bands over N years using yfinance data."""
+    # Lazily fetch and memoise .info so multiple accesses below make at most one
+    # network call — mirrors the single vendor ticker object's cached .info,
+    # while keeping each access inside its original try/except (fetch errors
+    # stay local, exactly as before).
+    _info_memo: dict = {}
+    def _stock_info() -> dict:
+        if "v" not in _info_memo:
+            _info_memo["v"] = store.ticker_info(ticker, use_session=False) or {}
+        return _info_memo["v"]
+
     try:
-        stock = yf.Ticker(ticker)
         # 5y of weekly data gives ~260 observations
-        hist = stock.history(period=f"{max(years, 1)}y")
+        hist = store.price_history(ticker, f"{max(years, 1)}y", use_session=False)
         if hist.empty:
             return {"period": period, "n_observations": 0}
 
@@ -134,8 +143,8 @@ def _compute_bands(ticker: str, period: str, years: int) -> dict:
         eps = None
         bvps = None
         try:
-            fin = stock.financials
-            bs = stock.balance_sheet
+            fin = store.ticker_financials(ticker, use_session=False)
+            bs = store.ticker_balance_sheet(ticker, use_session=False)
             if fin is not None and not fin.empty:
                 ni = fin.loc["Net Income"] if "Net Income" in fin.index else None
                 # Try alternative names
@@ -153,7 +162,7 @@ def _compute_bands(ticker: str, period: str, years: int) -> dict:
                             break
                     if shares is None:
                         # Try from info
-                        info = stock.info or {}
+                        info = _stock_info()
                         shares = info.get("sharesOutstanding")
                     if shares and shares > 0 and ni_val is not None:
                         eps = ni_val / shares
@@ -168,7 +177,8 @@ def _compute_bands(ticker: str, period: str, years: int) -> dict:
                         bv = bs.loc[name].iloc[0] if len(bs.loc[name]) > 0 else None
                         break
                 if bv is not None:
-                    shares = stock.info.get("sharesOutstanding") if stock.info else None
+                    _si = _stock_info()
+                    shares = _si.get("sharesOutstanding") if _si else None
                     if shares and shares > 0:
                         bvps = bv / shares
         except Exception:
@@ -177,7 +187,7 @@ def _compute_bands(ticker: str, period: str, years: int) -> dict:
         if eps is None or eps <= 0:
             # Fallback: use trailing PE from info
             try:
-                info = stock.info or {}
+                info = _stock_info()
                 pe = info.get("trailingPE")
                 price = info.get("currentPrice") or info.get("regularMarketPrice")
                 if pe and price and pe > 0:
