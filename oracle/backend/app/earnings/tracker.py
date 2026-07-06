@@ -23,7 +23,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-import yfinance as yf
+from app.data import store
 
 logger = logging.getLogger(__name__)
 
@@ -140,8 +140,7 @@ def build_earnings_tracker(ticker: str) -> dict:
         "no_data_reason": "No earnings data available for this stock",
     }
     try:
-        from app.data.fetch import _YF_SESSION
-        ed = yf.Ticker(ticker, session=_YF_SESSION).earnings_dates
+        ed = store.earnings_dates(ticker, use_session=True)
     except Exception as e:
         logger.warning("earnings_dates fetch failed for %s: %s", ticker, e)
         ed = None
@@ -238,9 +237,7 @@ def _build_analyst_view(ticker: str) -> dict | None:
       price_targets: {current, mean, high, low, median, upside_pct}
     """
     try:
-        t = yf.Ticker(ticker)
-        recs = t.recommendations
-        targets = t.analyst_price_targets or {}
+        recs, targets = store.analyst_data(ticker, use_session=False)
 
         # Recommendations: use current month (period "0m")
         rec_row = None
