@@ -12,7 +12,7 @@ a ticker directly and hitting enter.
 
 from __future__ import annotations
 
-import yfinance as yf
+from app.data import store
 
 MAX_RESULTS = 8
 
@@ -27,7 +27,7 @@ def search_tickers(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
         return []
     try:
         # Over-fetch raw results since most get filtered out below.
-        results = yf.Search(query, max_results=max_results * 4).quotes
+        results = store.search_quotes(query, max_results=max_results * 4)
     except Exception:  # noqa: BLE001 — autocomplete is best-effort, never raise into the UI
         return []
 
@@ -65,7 +65,7 @@ def search_tickers(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
     if not out and query.replace(" ", "").isalpha() and len(query) <= 20:
         probe = f"{query.upper()}.NS"
         try:
-            info = yf.Ticker(probe, session=None).info
+            info = store.probe_info(probe)
             name = info.get("shortName") or info.get("longName")
             if name and info.get("regularMarketPrice"):
                 out.append({"symbol": probe, "name": name, "exchange": "NSI", "type": "EQUITY"})
