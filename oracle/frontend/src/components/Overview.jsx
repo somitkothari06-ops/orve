@@ -3,7 +3,7 @@ import { fmtNum, fmtPct } from "../format";
 import { Panel, Grid } from "./ui";
 import { CountUp } from "./motion";
 import { GlassCard } from "./ui/glass-card";
-import { LineReveal, StaggerChildren } from "./ui/text-reveal";
+import { StaggerChildren } from "./ui/text-reveal";
 import { motion } from "./motion";
 
 /** Horizontal bear→base→bull value bar. Each scenario sits at its true

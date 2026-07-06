@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Gauge, Target, BarChart3, Scale, Settings2, LineChart, BookOpenText, Layers,
-  Search, PanelLeft, Globe, GitCompare, CalendarDays, Star, Briefcase, Activity, Bell, Brain, Telescope, Trophy, BookOpen,
+  Gauge, BarChart3, Scale, LineChart, Layers,
+  Search, Globe, Star, Brain, BookOpen,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen } from "./api";
@@ -25,7 +25,8 @@ import Intelligence from "./components/Intelligence";
 import Discover from "./components/Discover";
 import TrackRecord from "./components/TrackRecord";
 import Journal, { LogModal } from "./components/Journal";
-import { PageTransition, StaggerSet, StaggerItem, Float, Drift, TiltCard, EASE, SPRING } from "./design-system";
+import { PageTransition, StaggerSet, Float, EASE, SPRING } from "./design-system";
+import SectionTabs from "./components/ui/SectionTabs";
 
 
 
@@ -34,26 +35,33 @@ function curSym(currency) {
 }
 
 const NAV = [
-  { key: "Snapshot", label: "Snapshot", icon: Gauge },
+  { key: "Snapshot",     label: "Snapshot",     icon: Gauge },
   { key: "Intelligence", label: "Intelligence", icon: Brain },
-  { key: "Range", label: "Range", icon: Target },
   { key: "Fundamentals", label: "Fundamentals", icon: BarChart3 },
-  { key: "Trends", label: "Trends", icon: LineChart },
-  { key: "Story", label: "Story", icon: BookOpenText },
-  { key: "Workbench", label: "Workbench", icon: Scale },
-  { key: "Blend", label: "Blend", icon: Settings2 },
-  { key: "VEDA", label: "VEDA", icon: Layers },
-  { key: "Macro", label: "Macro", icon: Globe },
-  { key: "Peers", label: "Peers", icon: GitCompare },
-  { key: "Earnings", label: "Earnings", icon: CalendarDays },
-  { key: "Options", label: "Options", icon: Activity },
-  { key: "Alerts", label: "Alerts", icon: Bell },
-  { key: "Discover", label: "Discover", icon: Telescope },
-  { key: "TrackRecord", label: "Track Record", icon: Trophy },
-  { key: "Journal", label: "Journal", icon: BookOpen },
-  { key: "Watchlist", label: "Watchlist", icon: Star },
-  { key: "Portfolio", label: "Portfolio", icon: Briefcase },
+  { key: "Trends",       label: "Trends",       icon: LineChart },
+  { key: "Workbench",    label: "Workbench",    icon: Scale },
+  { key: "Context",      label: "Context",      icon: Globe },
+  { key: "MyStocks",     label: "My Stocks",    icon: Star },
+  { key: "Journal",      label: "Journal",      icon: BookOpen },
+  { key: "VEDA",         label: "VEDA",         icon: Layers },
 ];
+
+// Backward-compat map: old tab keys → new tab + optional section
+const TAB_ALIASES = {
+  Range:       { tab: "Snapshot" },
+  Story:       { tab: "Snapshot" },
+  Blend:       { tab: "Workbench" },
+  Peers:       { tab: "Fundamentals" },
+  Macro:       { tab: "Context",  section: "Macro" },
+  Earnings:    { tab: "Context",  section: "Earnings" },
+  Options:     { tab: "Context",  section: "Options" },
+  Watchlist:   { tab: "MyStocks", section: "Watchlist" },
+  Portfolio:   { tab: "MyStocks", section: "Portfolio" },
+  Alerts:      { tab: "MyStocks", section: "Alerts" },
+  TrackRecord: { tab: "Journal",  section: "TrackRecord" },
+  Discover:    { tab: "Snapshot" },
+};
+function resolveTab(key) { return TAB_ALIASES[key] ?? { tab: key }; }
 
 function LoadingSkeleton({ ticker }) {
   const rows = 5;
@@ -325,8 +333,8 @@ function StockHeader({ data, ticker, active, loading, error, alerts = [], scoreU
             transition={{ delay: 0.3, duration: 0.3 }}
             style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{data.ticker}</motion.span>}
           {!data && error && <span style={{ color: "var(--ink-4)", fontFamily: "var(--mono)", fontSize: 13 }}>{ticker}</span>}
-          {ticker && !["Watchlist","Portfolio"].includes(active) && <WatchlistStar ticker={ticker} size={15} />}
-          {ticker && !["Watchlist","Portfolio"].includes(active) && <AlertBell alerts={alerts} onClick={() => {}} scoreUnseen={scoreUnseen} />}
+          {ticker && active !== "MyStocks" && <WatchlistStar ticker={ticker} size={15} />}
+          {ticker && active !== "MyStocks" && <AlertBell alerts={alerts} onClick={() => {}} scoreUnseen={scoreUnseen} />}
         </h1>
       </div>
       <motion.div className="price-block"
@@ -353,10 +361,17 @@ function StockHeader({ data, ticker, active, loading, error, alerts = [], scoreU
 export default function TerminalView() {
   const urlParams = new URLSearchParams(window.location.search);
   const [ticker, setTicker] = useState(urlParams.get("ticker") || null);
-  const [active, setActive] = useState(urlParams.get("tab") || "Snapshot");
+  const _initResolved = resolveTab(urlParams.get("tab") || "Snapshot");
+  const [active, setActive] = useState(_initResolved.tab);
+  const [contextSection, setContextSection] = useState(urlParams.get("section") || _initResolved.section || "Macro");
+  const [myStocksSection, setMyStocksSection] = useState(urlParams.get("section") || _initResolved.section || "Watchlist");
+  const [journalSection, setJournalSection] = useState(urlParams.get("section") || _initResolved.section || "Journal");
   const [weights, setWeights] = useState(DEFAULT_WEIGHTS);
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  // Start loading=false when no ticker in the URL; the loadTicker call will set
+  // it to true before any async work begins. This prevents AnimatePresence from
+  // seeing a key="loading" child that immediately exits on cache-hit (BUG-024).
+  const [loading, setLoading] = useState(!!urlParams.get("ticker"));
   const curStocks = useRef(0);
   const TRENDING = ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "WIPRO.NS", "ITC.NS", "SBIN.NS", "BHARTIARTL.NS", "ICICIBANK.NS", "TATAMOTORS.NS"];
   const [alerts, setAlerts] = useState([]);
@@ -392,9 +407,17 @@ export default function TerminalView() {
     ids.forEach(id => { markScoreAlertSeen(id).catch(() => {}); });
   };
 
-  // Allow child components to switch tabs via custom event
+  // Allow child components to switch tabs via custom event (supports old + new keys)
   useEffect(() => {
-    const handler = (e) => setActive(e.detail);
+    const handler = (e) => {
+      const resolved = resolveTab(e.detail);
+      setActive(resolved.tab);
+      if (resolved.section) {
+        setContextSection(s => resolved.tab === "Context"  ? resolved.section : s);
+        setMyStocksSection(s => resolved.tab === "MyStocks" ? resolved.section : s);
+        setJournalSection(s => resolved.tab === "Journal"  ? resolved.section : s);
+      }
+    };
     window.addEventListener("orve:switch-tab", handler);
     return () => window.removeEventListener("orve:switch-tab", handler);
   }, []);
@@ -449,9 +472,15 @@ export default function TerminalView() {
     if (!force && tickerCache.current.has(clean)) {
       const entry = tickerCache.current.get(clean);
       if (entry?.ts && Date.now() - entry.ts < LS_TTL_MS) {
-        setData(entry.data);
-        setWeights(entry.weights);
-        setLoading(false);
+        setLoading(true);
+        setData(null);
+        // Defer one animation frame so AnimatePresence registers the loading state
+        // before we transition to content — prevents the cache-hit deadlock (BUG-024).
+        requestAnimationFrame(() => {
+          setData(entry.data);
+          setWeights(entry.weights);
+          setLoading(false);
+        });
         return;
       }
       tickerCache.current.delete(clean); // stale — fall through to re-fetch
@@ -478,7 +507,7 @@ export default function TerminalView() {
         const isTimeout = msg.includes("timeout") || msg.includes("30");
         const isNetwork = msg.includes("Network Error") || msg.includes("ERR_CONNECTION");
         const friendly = isNetwork
-          ? `Backend not reachable. Start the API server: cd oracle/backend && uvicorn app.main:app --reload`
+          ? `Unable to connect to the analysis service. Please try again in a moment.`
           : isTimeout
             ? `Request timed out. The backend might be starting up or yfinance is slow.`
             : msg.includes("No data") || msg.includes("404")
@@ -502,19 +531,28 @@ export default function TerminalView() {
     const p = new URLSearchParams(window.location.search);
     const urlTicker = p.get("ticker");
     if (urlTicker) loadTicker(urlTicker);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync ticker + active tab to URL
+  // Sync ticker + active tab + section to URL
   useEffect(() => {
     if (!ticker) return;
     const p = new URLSearchParams(window.location.search);
     p.set("ticker", ticker);
     p.set("tab", active);
+    const sectionByTab = { Context: contextSection, MyStocks: myStocksSection, Journal: journalSection };
+    const currentSection = sectionByTab[active];
+    const defaultSection = { Context: "Macro", MyStocks: "Watchlist", Journal: "Journal" }[active];
+    if (currentSection && currentSection !== defaultSection) {
+      p.set("section", currentSection);
+    } else {
+      p.delete("section");
+    }
     const qs = p.toString();
     if (window.location.search !== `?${qs}`) {
       window.history.replaceState({}, "", `?${qs}`);
     }
-  }, [ticker, active]);
+  }, [ticker, active, contextSection, myStocksSection, journalSection]);
 
   function handleWeightsChange(next) {
     setWeights(next);
@@ -563,7 +601,7 @@ export default function TerminalView() {
           <div style={{ display: "flex", justifyContent: "center", gap: 24, marginTop: 24 }}>
             {[
               { label: "Browse Trending", action: () => { const s = TRENDING[curStocks.current++ % TRENDING.length]; loadTicker(s); setActive("Snapshot"); } },
-              { label: "Top Stories", action: () => { const s = TRENDING[curStocks.current++ % TRENDING.length]; loadTicker(s); setActive("Story"); } },
+              { label: "Top Stories", action: () => { const s = TRENDING[curStocks.current++ % TRENDING.length]; loadTicker(s); setActive("Snapshot"); } },
               { label: "VEDA Universe", action: () => { setTicker("NSE"); setLoading(false); setActive("VEDA"); window.history.replaceState({}, "", "?ticker=NSE&tab=VEDA"); } },
             ].map(({ label, action }) => (
               <span key={label} onClick={action}
@@ -578,6 +616,10 @@ export default function TerminalView() {
             ORACLE RESEARCH & VALUATION ENGINE
           </div>
         </motion.div>
+        {/* Discover is the empty-state home — "what should I look at?" */}
+        <div style={{ position: "relative", zIndex: 1, width: "100%", maxWidth: 900, marginTop: 60, padding: "0 20px 120px" }}>
+          <Discover onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
+        </div>
       </div>
     );
   }
@@ -660,84 +702,122 @@ export default function TerminalView() {
               </motion.div>
             </PageTransition>
           )}
-          {active === "Discover" && (
-            <PageTransition key="Discover" mode="stack">
-              <Discover onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
-            </PageTransition>
-          )}
-          {active === "TrackRecord" && (
-            <PageTransition key="TrackRecord" mode="stack">
-              <TrackRecord onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
-            </PageTransition>
-          )}
-          {active === "Journal" && (
-            <PageTransition key="Journal" mode="stack">
-              <Journal onSelectTicker={(t) => { loadTicker(t); setActive("Intelligence"); }} />
-            </PageTransition>
-          )}
-          {active === "Watchlist" && (
-            <PageTransition key="Watchlist" mode="stack">
-              <Watchlist onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />
-            </PageTransition>
-          )}
-          {active === "Portfolio" && (
-            <PageTransition key="Portfolio" mode="stack">
-              <Portfolio onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />
-            </PageTransition>
-          )}
-          {active === "Alerts" && (
-            <PageTransition key="Alerts" mode="stack">
-              <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} scoreAlerts={scoreAlerts} onScoreAlertsSeen={markScoreAlertsSeen} onNavigate={t => { loadTicker(t); setActive("Intelligence"); }} />
-            </PageTransition>
-          )}
+          {/* Tabs that work without data */}
           {active === "VEDA" && !loading && (
             <PageTransition key="VEDA" mode="stack">
               <VEDA onSelectTicker={t => { setTicker(t); loadTicker(t); setActive("Snapshot"); }} />
             </PageTransition>
           )}
-          {data && !loading && active === "Options" && (
-            <PageTransition key="Options" mode="kinetic">
-              <Options data={data} />
+          {active === "MyStocks" && (
+            <PageTransition key="MyStocks" mode="stack">
+              <div style={{ padding: "0 0 120px" }}>
+                <SectionTabs
+                  sections={[{ key: "Watchlist", label: "Watchlist" }, { key: "Portfolio", label: "Portfolio" }, { key: "Alerts", label: "Alerts" }]}
+                  active={myStocksSection}
+                  onChange={setMyStocksSection}
+                />
+                {myStocksSection === "Watchlist" && <Watchlist onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />}
+                {myStocksSection === "Portfolio" && <Portfolio onNavigate={t => { loadTicker(t); setActive("Snapshot"); }} />}
+                {myStocksSection === "Alerts" && (
+                  <PriceAlerts currentTicker={ticker} onAlertsChange={setAlerts} scoreAlerts={scoreAlerts} onScoreAlertsSeen={markScoreAlertsSeen} onNavigate={t => { loadTicker(t); setActive("Intelligence"); }} />
+                )}
+              </div>
             </PageTransition>
           )}
-          {data && !loading && !["VEDA","Watchlist","Portfolio","Options","Alerts"].includes(active) && (
-            <PageTransition key={active} mode="kinetic">
+          {active === "Journal" && (
+            <PageTransition key="Journal" mode="stack">
+              <div style={{ padding: "0 0 120px" }}>
+                <SectionTabs
+                  sections={[{ key: "Journal", label: "Journal" }, { key: "TrackRecord", label: "Track Record" }]}
+                  active={journalSection}
+                  onChange={setJournalSection}
+                />
+                {journalSection === "Journal" && <Journal onSelectTicker={(t) => { loadTicker(t); setActive("Intelligence"); }} />}
+                {journalSection === "TrackRecord" && <TrackRecord onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />}
+              </div>
+            </PageTransition>
+          )}
+          {/* Tabs that require data */}
+          {data && !loading && active === "Snapshot" && (
+            <PageTransition key="Snapshot" mode="kinetic">
               <StaggerSet stagger={0.04}>
-                {active === "Snapshot" && <Snapshot data={data} onSeeDetails={() => setActive("Workbench")} />}
-                {active === "Intelligence" && (
-                  <>
-                    <Intelligence data={data} ticker={data?.ticker} />
-                    <button
-                      onClick={() => setJournalModal(true)}
-                      style={{
-                        position: "fixed", bottom: 28, right: 28, zIndex: 50,
-                        display: "flex", alignItems: "center", gap: 7,
-                        fontSize: 12, fontWeight: 600, padding: "10px 18px",
-                        background: "var(--ink)", border: "none",
-                        borderRadius: 10, cursor: "pointer", color: "var(--bg)",
-                        boxShadow: "0 4px 20px rgba(0,0,0,0.35)",
-                      }}
-                    >
-                      <BookOpen size={14} /> Log Decision
-                    </button>
-                  </>
-                )}
-                {active === "Range" && <Overview data={data} />}
-                {active === "Fundamentals" && <Fundamentals data={data} />}
-                {active === "Workbench" && (
-                  <Valuation
-                    ticker={data.ticker}
-                    orveScore={data.intelligence?.orve_score}
-                    marginOfSafety={data.intelligence?.margin_of_safety_pct}
-                  />
-                )}
-                {active === "Blend" && <Weights data={data} weights={weights} onChange={handleWeightsChange} />}
-                {active === "Trends" && <Technicals data={data} />}
-                {active === "Macro" && <MacroContext data={data} />}
-                {active === "Peers" && <Peers data={data} />}
-                {active === "Earnings" && <Earnings data={data} />}
-                {active === "Story" && <Narrative data={data} />}
+                <Snapshot data={data} onSeeDetails={() => setActive("Workbench")} />
+                <div style={{ margin: "32px 0 8px", paddingLeft: 4 }}>
+                  <span className="eyebrow" style={{ fontSize: 10, color: "var(--ink-3)", letterSpacing: "0.1em" }}>VALUATION RANGE</span>
+                </div>
+                <Overview data={data} />
+                <div style={{ margin: "32px 0 8px", paddingLeft: 4 }}>
+                  <span className="eyebrow" style={{ fontSize: 10, color: "var(--ink-3)", letterSpacing: "0.1em" }}>THE STORY</span>
+                </div>
+                <Narrative data={data} />
               </StaggerSet>
+            </PageTransition>
+          )}
+          {data && !loading && active === "Intelligence" && (
+            <PageTransition key="Intelligence" mode="kinetic">
+              <StaggerSet stagger={0.04}>
+                <Intelligence data={data} ticker={data?.ticker} />
+                <button
+                  onClick={() => setJournalModal(true)}
+                  style={{
+                    position: "fixed", bottom: 28, right: 28, zIndex: 50,
+                    display: "flex", alignItems: "center", gap: 7,
+                    fontSize: 12, fontWeight: 600, padding: "10px 18px",
+                    background: "var(--ink)", border: "none",
+                    borderRadius: 10, cursor: "pointer", color: "var(--bg)",
+                    boxShadow: "0 4px 20px rgba(0,0,0,0.35)",
+                  }}
+                >
+                  <BookOpen size={14} /> Log Decision
+                </button>
+              </StaggerSet>
+            </PageTransition>
+          )}
+          {data && !loading && active === "Fundamentals" && (
+            <PageTransition key="Fundamentals" mode="kinetic">
+              <StaggerSet stagger={0.04}>
+                <Fundamentals data={data} />
+                <div style={{ margin: "32px 0 8px", paddingLeft: 4 }}>
+                  <span className="eyebrow" style={{ fontSize: 10, color: "var(--ink-3)", letterSpacing: "0.1em" }}>PEER COMPARISON</span>
+                </div>
+                <Peers data={data} />
+              </StaggerSet>
+            </PageTransition>
+          )}
+          {data && !loading && active === "Trends" && (
+            <PageTransition key="Trends" mode="kinetic">
+              <StaggerSet stagger={0.04}>
+                <Technicals data={data} />
+              </StaggerSet>
+            </PageTransition>
+          )}
+          {data && !loading && active === "Workbench" && (
+            <PageTransition key="Workbench" mode="kinetic">
+              <StaggerSet stagger={0.04}>
+                <Valuation
+                  ticker={data.ticker}
+                  orveScore={data.intelligence?.orve_score}
+                  marginOfSafety={data.intelligence?.margin_of_safety_pct}
+                />
+                <div style={{ margin: "32px 0 8px", paddingLeft: 4 }}>
+                  <span className="eyebrow" style={{ fontSize: 10, color: "var(--ink-3)", letterSpacing: "0.1em" }}>BLEND WEIGHTS</span>
+                </div>
+                <Weights data={data} weights={weights} onChange={handleWeightsChange} />
+              </StaggerSet>
+            </PageTransition>
+          )}
+          {data && !loading && active === "Context" && (
+            <PageTransition key="Context" mode="kinetic">
+              <div style={{ padding: "0 0 120px" }}>
+                <SectionTabs
+                  sections={[{ key: "Macro", label: "Macro" }, { key: "Earnings", label: "Earnings" }, { key: "Options", label: "Options" }]}
+                  active={contextSection}
+                  onChange={setContextSection}
+                />
+                {contextSection === "Macro" && <MacroContext data={data} />}
+                {contextSection === "Earnings" && <Earnings data={data} />}
+                {contextSection === "Options" && <Options data={data} />}
+              </div>
             </PageTransition>
           )}
         </AnimatePresence>

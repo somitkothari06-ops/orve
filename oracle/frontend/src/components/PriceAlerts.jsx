@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Bell, Plus, Trash2, CheckCircle, Clock, ArrowUp, ArrowDown, X, Brain } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
 
@@ -356,7 +356,7 @@ export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts
       onAlertsChange?.(data);
     } catch { /* silent */ }
     finally { setLoading(false); }
-  }, []);
+  }, [onAlertsChange]);
 
   useEffect(() => { load(); }, [load]);
 

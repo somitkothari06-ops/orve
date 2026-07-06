@@ -81,7 +81,7 @@ def _dcf_inputs(d: dict, ov: dict) -> DCFInputs:
         net_debt=ov.get("net_debt", d["net_debt"]),
         shares=ov.get("shares", d["shares"]) or 0.0,
         initial_growth_rate=ov.get("initial_growth_rate", 0.10),
-        terminal_growth_rate=ov.get("terminal_growth_rate", 0.04),
+        terminal_growth_rate=ov.get("terminal_growth_rate", ov.get("terminal_growth", 0.04)),
         wacc=ov.get("wacc", 0.11),
         projection_years=ov.get("projection_years", 5),
     )
