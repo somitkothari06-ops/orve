@@ -75,10 +75,14 @@ def test_seeded_split_makes_series_continuous():
 
 def test_seed_all_iterates_known_symbols():
     conn = _conn()
+    # Recent trade dates so they fall inside the active window; plus a junk
+    # rights symbol that must be filtered out.
     conn.execute("INSERT INTO eod_prices VALUES "
-                 "('INE1','2020-01-01','AAA','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+                 "('INE1','2026-07-01','AAA','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
     conn.execute("INSERT INTO eod_prices VALUES "
-                 "('INE2','2020-01-01','BBB','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+                 "('INE2','2026-07-01','BBB','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+    conn.execute("INSERT INTO eod_prices VALUES "
+                 "('INE3','2026-07-01','CCC-RE','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
     conn.commit()
     df = _yf_history(["2015-01-01"], [10.0])
     total = yf_seed.seed_all(conn, fetch_history=lambda t: df, sleep=lambda s: None)

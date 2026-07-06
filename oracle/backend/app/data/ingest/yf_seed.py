@@ -26,12 +26,20 @@ import argparse
 import logging
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.data import store
 from app.data.ingest.bhavcopy import EodRow
 
 logger = logging.getLogger(__name__)
+
+# yfinance logs its own 404/"possibly delisted" noise at ERROR before raising —
+# we already handle those per-symbol, so keep them out of the seed log.
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+
+# Only seed symbols yfinance could plausibly have: regular equities that traded
+# within this window. Skips long-dead shells and rights/when-issued markers.
+_ACTIVE_WINDOW_DAYS = 730
 
 
 def rows_from_history(df, symbol: str, isin: str) -> list[EodRow]:
@@ -81,10 +89,17 @@ def _int(v):
     return int(f) if f is not None else None
 
 
-def _known_symbols(conn) -> list[tuple[str, str]]:
-    """(symbol, isin) pairs we already have official data for — the seed targets."""
-    return [(s, i) for s, i in conn.execute(
-        "SELECT symbol, isin FROM eod_prices GROUP BY symbol")]
+def _known_symbols(conn, active_window_days: int = _ACTIVE_WINDOW_DAYS) -> list[tuple[str, str]]:
+    """(symbol, isin) pairs worth seeding: regular EQ-series equities that
+    traded within the active window, with clean alphanumeric symbols (skips
+    rights/when-issued markers like FOO-RE that yfinance never lists)."""
+    cutoff = (date.today() - timedelta(days=active_window_days)).isoformat()
+    rows = conn.execute(
+        "SELECT symbol, isin, MAX(trade_date) AS mx FROM eod_prices "
+        "WHERE series='EQ' GROUP BY symbol HAVING mx >= ?",
+        (cutoff,),
+    )
+    return [(s, i) for s, i, _mx in rows if s and s.isalnum()]
 
 
 def seed_symbol(symbol: str, isin: str, conn, *, fetch_history=None) -> tuple[int, int]:
