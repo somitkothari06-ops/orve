@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import yfinance as yf
+from app.data import store
 
 # ─── NSE sector index API (reuse existing infrastructure) ─────────────────────
 
@@ -348,9 +348,9 @@ def _fetch_all_nse_indices() -> dict[str, dict]:
 
 
 def _fetch_yf_price(ticker_sym: str) -> tuple[float | None, float | None]:
-    """Returns (current_price, 1D change %) for a yfinance symbol."""
+    """Returns (current_price, 1D change %) for a market-data symbol."""
     try:
-        hist = yf.Ticker(ticker_sym).history(period="5d")
+        hist = store.price_history(ticker_sym, "5d", use_session=False)
         if hist.empty:
             return None, None
         price = float(hist["Close"].iloc[-1])
