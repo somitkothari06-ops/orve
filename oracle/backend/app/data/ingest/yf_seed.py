@@ -1,0 +1,171 @@
+"""yfinance historical seed (Spec 3 — optional deep-history backfill).
+
+Fills price history OLDER than what NSE's official bhavcopy archive serves, so
+the app can show a long, "complete" chart. This is a lower-provenance source
+(tagged source='YFINANCE') and is used only to backfill gaps — it never
+overwrites official bhavcopy rows.
+
+Two correctness rules make this safe to blend with the official pipeline:
+
+1. RAW prices only. We fetch yfinance with auto_adjust=False so its OHLC is
+   unadjusted, exactly like bhavcopy — then our own adjust.py applies splits
+   uniformly across the whole series. (Storing yfinance's *adjusted* prices
+   would double-adjust once our layer runs.)
+2. INSERT OR IGNORE. Official rows always win; yfinance only fills (isin,
+   trade_date) slots we don't already have — i.e. the older history.
+
+We also harvest the split events yfinance reports (its 'Stock Splits' column,
+which already folds bonuses in) into corporate_actions, so pre-bhavcopy splits
+adjust correctly. ISINs come from our own eod_prices (symbols we already ingested
+from 2018+); symbols we've never seen (delisted before our window) are skipped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import time
+from datetime import datetime, timezone
+
+from app.data import store
+from app.data.ingest.bhavcopy import EodRow
+
+logger = logging.getLogger(__name__)
+
+
+def rows_from_history(df, symbol: str, isin: str) -> list[EodRow]:
+    """Convert a raw yfinance .history() DataFrame into EodRows (series 'EQ',
+    delivery/turnover/prev_close left NULL — yfinance doesn't provide them)."""
+    rows: list[EodRow] = []
+    for ts, r in df.iterrows():
+        trade_date = ts.date().isoformat() if hasattr(ts, "date") else str(ts)[:10]
+        rows.append(EodRow(
+            isin=isin, trade_date=trade_date, symbol=symbol, series="EQ",
+            open=_num(r.get("Open")), high=_num(r.get("High")),
+            low=_num(r.get("Low")), close=_num(r.get("Close")),
+            prev_close=None, volume=_int(r.get("Volume")), turnover=None,
+            delivery_qty=None, delivery_pct=None,
+        ))
+    return rows
+
+
+def splits_from_history(df, isin: str) -> list[tuple]:
+    """Extract (isin, ex_date, 'SPLIT', ratio, 1, raw_text) from yfinance's
+    'Stock Splits' column. A value of 2.0 = 2-for-1 (factor 2); yfinance already
+    represents bonuses this way, matching adjust.action_factor's SPLIT = num/den."""
+    out = []
+    if "Stock Splits" not in df.columns:
+        return out
+    for ts, ratio in df["Stock Splits"].items():
+        try:
+            f = float(ratio)
+        except (TypeError, ValueError):
+            continue
+        if f and f > 0 and f != 1.0:
+            ex_date = ts.date().isoformat() if hasattr(ts, "date") else str(ts)[:10]
+            out.append((isin, ex_date, "SPLIT", f, 1.0, f"yfinance split {f}"))
+    return out
+
+
+def _num(v):
+    try:
+        f = float(v)
+        return f if f == f else None  # drop NaN
+    except (TypeError, ValueError):
+        return None
+
+
+def _int(v):
+    f = _num(v)
+    return int(f) if f is not None else None
+
+
+def _known_symbols(conn) -> list[tuple[str, str]]:
+    """(symbol, isin) pairs we already have official data for — the seed targets."""
+    return [(s, i) for s, i in conn.execute(
+        "SELECT symbol, isin FROM eod_prices GROUP BY symbol")]
+
+
+def seed_symbol(symbol: str, isin: str, conn, *, fetch_history=None) -> tuple[int, int]:
+    """Seed one symbol's deep history. Returns (rows_filled, splits_found).
+    Uses INSERT OR IGNORE so official rows are never overwritten."""
+    if fetch_history is None:
+        from app.data import fetch
+        fetch_history = lambda t: fetch.price_history(t, "max", use_session=True, auto_adjust=False)  # noqa: E731
+    try:
+        df = fetch_history(f"{symbol}.NS")
+    except Exception as exc:  # noqa: BLE001 — best-effort per symbol
+        logger.warning("yf seed fetch failed for %s: %s", symbol, exc)
+        return (0, 0)
+    if df is None or df.empty:
+        return (0, 0)
+
+    rows = rows_from_history(df, symbol, isin)
+    now = datetime.now(timezone.utc).isoformat()
+    conn.executemany(
+        "INSERT OR IGNORE INTO eod_prices "
+        "(isin, trade_date, symbol, series, open, high, low, close, prev_close, "
+        " volume, turnover, delivery_qty, delivery_pct, source, ingested_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [(r.isin, r.trade_date, r.symbol, r.series, r.open, r.high, r.low, r.close,
+          r.prev_close, r.volume, r.turnover, r.delivery_qty, r.delivery_pct, "YFINANCE", now)
+         for r in rows],
+    )
+    splits = splits_from_history(df, isin)
+    if splits:
+        conn.executemany(
+            "INSERT OR IGNORE INTO corporate_actions "
+            "(isin, ex_date, action_type, ratio_num, ratio_den, amount, raw_text, source) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            [(i, ex, at, n, d, None, raw, "YFINANCE") for (i, ex, at, n, d, raw) in splits],
+        )
+    conn.commit()
+    return (len(rows), len(splits))
+
+
+def seed_all(conn=None, *, symbols=None, fetch_history=None, throttle: float = 1.0, sleep=time.sleep) -> dict:
+    """Seed deep history for every known symbol (or a given list of (symbol,isin))."""
+    own = conn is None
+    if own:
+        conn = store.connect()
+    try:
+        targets = symbols if symbols is not None else _known_symbols(conn)
+        total = {"symbols": 0, "rows": 0, "splits": 0}
+        for symbol, isin in targets:
+            r, s = seed_symbol(symbol, isin, conn, fetch_history=fetch_history)
+            total["symbols"] += 1
+            total["rows"] += r
+            total["splits"] += s
+            if throttle:
+                sleep(throttle)
+        logger.info("yf seed complete: %s", total)
+        return total
+    finally:
+        if own:
+            conn.close()
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    ap = argparse.ArgumentParser(description="Seed deep price history from yfinance (INSERT OR IGNORE)")
+    ap.add_argument("--symbol", help="seed a single NSE symbol (e.g. INFY)")
+    args = ap.parse_args(argv)
+    conn = store.connect()
+    try:
+        if args.symbol:
+            isin = store.resolve_isin(args.symbol, conn)
+            if not isin:
+                logger.error("no ISIN known for %s (ingest official data first)", args.symbol)
+                return 1
+            r, s = seed_symbol(args.symbol, isin, conn)
+            logger.info("seeded %s: %d rows, %d splits", args.symbol, r, s)
+        else:
+            seed_all(conn)
+        return 0
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
