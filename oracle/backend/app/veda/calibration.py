@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import sqrt
 
-import yfinance as yf
+from app.data import store
 
 BANK_RATE_PCT = 6.5  # Current Indian bank rate (approximate)
 NIFTY_TICKER = "^NSEI"
@@ -65,8 +65,7 @@ class CalibrationReadout:
 def _fetch_benchmark_returns(ticker: str, period_years: int = 3) -> tuple[float | None, float | None]:
     """Fetch a benchmark's CAGR and Sharpe ratio over the period."""
     try:
-        bm = yf.Ticker(ticker)
-        hist = bm.history(period=f"{period_years}y", auto_adjust=True)
+        hist = store.price_history(ticker, f"{period_years}y", use_session=False, auto_adjust=True)
         if hist.empty or len(hist) < 60:
             return None, None
         close = hist["Close"]
