@@ -22,8 +22,15 @@ Ratio convention (must match adjust.action_factor):
 
 from __future__ import annotations
 
-import re
+import argparse
+import logging
+import sys
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+import re
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -108,3 +115,124 @@ def upsert_actions(records: list[tuple[str, str, str]], conn, source: str = "NSE
     )
     conn.commit()
     return counts
+
+
+# ── NSE fetch + range ingest ──────────────────────────────────────────────────
+
+_NSE_CA_URL = ("https://www.nseindia.com/api/corporates-corporateActions"
+               "?index=equities&from_date={frm}&to_date={to}")
+_HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+
+
+def _ca_get(item: dict, *names: str) -> str | None:
+    for n in names:
+        if item.get(n) not in (None, ""):
+            return item.get(n)
+    return None
+
+
+def _iso_ex_date(v: str | None) -> str | None:
+    """NSE ex-dates look like '05-Jun-2026'. Return ISO, or None if unparseable."""
+    if not v:
+        return None
+    for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(v.strip(), fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def parse_actions_json(data: list, resolve_isin) -> list[tuple[str, str, str]]:
+    """Turn NSE's corporate-actions JSON into (isin, ex_date, subject) records.
+    `resolve_isin(symbol) -> isin|None` maps symbols we know; rows we can't key
+    to an ISIN (unknown symbol, no ex-date) are skipped (logged by the caller)."""
+    out: list[tuple[str, str, str]] = []
+    for item in data or []:
+        subject = _ca_get(item, "subject", "purpose") or ""
+        ex_date = _iso_ex_date(_ca_get(item, "exDate", "exdate", " exDate"))
+        if not subject or not ex_date:
+            continue
+        isin = _ca_get(item, "isin", "isinNumber")
+        if not isin:
+            symbol = (_ca_get(item, "symbol") or "").strip().upper()
+            isin = resolve_isin(symbol) if symbol else None
+        if not isin:
+            continue
+        out.append((isin, ex_date, subject))
+    return out
+
+
+def download_corp_actions(from_date: date, to_date: date, session=None) -> list:
+    """Fetch NSE corporate actions for a date range. Returns [] on any failure
+    (best-effort, like the bhavcopy download)."""
+    own = session is None
+    if own:
+        from app.data.ingest.bhavcopy import _nse_session
+        session = _nse_session()
+    try:
+        url = _NSE_CA_URL.format(frm=from_date.strftime("%d-%m-%Y"), to=to_date.strftime("%d-%m-%Y"))
+        try:
+            resp = session.get(url, headers=_HEADERS, timeout=60)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("corp-actions download error %s: %s", url, exc)
+            return []
+        if getattr(resp, "status_code", 0) != 200:
+            return []
+        try:
+            data = resp.json()
+        except Exception:  # noqa: BLE001 — HTML error page, etc.
+            return []
+        return data if isinstance(data, list) else []
+    finally:
+        if own:
+            try:
+                session.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def ingest_range(from_date: date, to_date: date, *, conn=None, session=None, resolve_isin=None) -> dict:
+    """Download + parse + upsert corporate actions for a date range. Returns the
+    by-type summary from upsert_actions ({} if nothing fetched)."""
+    from app.data import store
+    own_conn = conn is None
+    if own_conn:
+        conn = store.connect()
+    if resolve_isin is None:
+        def resolve_isin(sym):  # noqa: E306
+            return store.resolve_isin(sym, conn)
+    try:
+        data = download_corp_actions(from_date, to_date, session=session)
+        records = parse_actions_json(data, resolve_isin)
+        counts = upsert_actions(records, conn) if records else {}
+        logger.info("corp-actions %s..%s: %d parsed, %s", from_date, to_date, len(records), counts)
+        return counts
+    finally:
+        if own_conn:
+            conn.close()
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    ap = argparse.ArgumentParser(description="Ingest NSE corporate actions into market_data.db")
+    ap.add_argument("--from", dest="frm", required=True, help="start YYYY-MM-DD")
+    ap.add_argument("--to", dest="to", required=True, help="end YYYY-MM-DD")
+    ap.add_argument("--chunk-days", type=int, default=90, help="request window size")
+    args = ap.parse_args(argv)
+    start = datetime.strptime(args.frm, "%Y-%m-%d").date()
+    end = datetime.strptime(args.to, "%Y-%m-%d").date()
+    total: dict = {}
+    d = start
+    while d <= end:
+        chunk_end = min(d + timedelta(days=args.chunk_days), end)
+        counts = ingest_range(d, chunk_end)
+        for k, v in counts.items():
+            total[k] = total.get(k, 0) + v
+        d = chunk_end + timedelta(days=1)
+    logger.info("corp-actions backfill complete: %s", total)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

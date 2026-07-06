@@ -79,3 +79,44 @@ def test_upsert_is_idempotent_and_counts():
     raw = conn.execute(
         "SELECT raw_text FROM corporate_actions WHERE action_type='UNKNOWN'").fetchone()[0]
     assert "Arrangement" in raw
+
+
+# ── NSE JSON parsing (network layer) ──────────────────────────────────────────
+
+from datetime import date
+from app.data.ingest.corp_actions import parse_actions_json, _iso_ex_date, ingest_range
+
+
+def test_iso_ex_date_formats():
+    assert _iso_ex_date("05-Jun-2026") == "2026-06-05"
+    assert _iso_ex_date("2026-06-05") == "2026-06-05"
+    assert _iso_ex_date("garbage") is None
+
+
+def test_parse_actions_json_uses_isin_or_resolves_symbol():
+    data = [
+        {"symbol": "INFY", "isin": "INE009A01021", "subject": "Bonus 1:1", "exDate": "10-Mar-2025"},
+        {"symbol": "ACME", "subject": "Face Value Split From Rs 10 to Rs 2", "exDate": "01-Jun-2025"},  # no isin -> resolve
+        {"symbol": "UNKNOWN", "subject": "Dividend Rs 5", "exDate": "01-Jul-2025"},  # unresolvable -> skipped
+        {"symbol": "X", "subject": "", "exDate": "01-Jul-2025"},  # no subject -> skipped
+    ]
+    resolve = {"ACME": "INE_ACME"}.get
+    out = parse_actions_json(data, resolve)
+    assert ("INE009A01021", "2025-03-10", "Bonus 1:1") in out
+    assert ("INE_ACME", "2025-06-01", "Face Value Split From Rs 10 to Rs 2") in out
+    assert len(out) == 2  # UNKNOWN + empty-subject dropped
+
+
+def test_ingest_range_end_to_end(monkeypatch):
+    import sqlite3
+    from app.data import store
+    from app.data.ingest import corp_actions as ca
+    conn = sqlite3.connect(":memory:")
+    store.ensure_schema(conn)
+    monkeypatch.setattr(ca, "download_corp_actions",
+                        lambda f, t, session=None: [
+                            {"isin": "INE009A01021", "subject": "Bonus 1:1", "exDate": "10-Mar-2025"}])
+    counts = ca.ingest_range(date(2025, 1, 1), date(2025, 12, 31), conn=conn, resolve_isin=lambda s: None)
+    assert counts.get("BONUS") == 1
+    row = conn.execute("SELECT action_type, ratio_num, ratio_den FROM corporate_actions").fetchone()
+    assert row == ("BONUS", 1.0, 1.0)
