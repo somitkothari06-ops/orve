@@ -4,7 +4,7 @@ import { fmtBigMoney, fmtNum, fmtPct } from "../format";
 import { Panel, GuardBadge } from "./ui";
 import { GlassCard } from "./ui/glass-card";
 import { motion } from "./motion";
-import { Building2, Shield, AlertTriangle, Eye, HelpCircle, RefreshCw, ExternalLink, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { Building2, Shield, AlertTriangle, Eye, HelpCircle, RefreshCw, ExternalLink } from "lucide-react";
 
 // ── Section card icons keyed by heading keyword ──────────────────────────────
 const SECTION_ICONS = {
@@ -258,7 +258,7 @@ function ConcallSection({ ticker }) {
           setError("No concall filings found on BSE for this ticker yet. Try again after the next results season.");
         }
       }
-    } catch (e) {
+    } catch {
       setError("Fetch failed — BSE may be temporarily unavailable. This is on our end. Try again in a minute.");
     }
     setRefreshing(false);
@@ -332,7 +332,15 @@ export default function Narrative({ data }) {
             setGuard(result.guard);
         }
         catch (e) {
-            setError(e instanceof Error ? e.message : "Failed to generate narrative");
+            const raw = e instanceof Error ? e.message : String(e);
+            console.error("Narrative generation failed:", raw);
+            const isAuth = raw.includes("401") || raw.toLowerCase().includes("api key") || raw.toLowerCase().includes("invalid key");
+            const isRate = raw.includes("429") || raw.toLowerCase().includes("rate limit");
+            setError(
+              isAuth ? "Narrative generation is unavailable — the LLM service is not configured." :
+              isRate ? "The narrative service is temporarily busy. Try again in a moment." :
+              "Narrative generation failed. Please try again."
+            );
         }
         finally {
             setLoading(false);

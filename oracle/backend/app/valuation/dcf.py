@@ -112,21 +112,28 @@ def run_dcf_scenarios(
     base_assumptions: DCFAssumptions,
     wacc_flex: float = 0.01,
     terminal_growth_flex: float = 0.015,
+    min_spread: float = 0.005,
 ) -> DCFScenarios:
-    """Bear = WACC +flex, TGR -flex. Bull = WACC -flex, TGR +flex."""
+    """Bear = WACC +flex, TGR -flex. Bull = WACC -flex, TGR +flex.
+
+    Scenario TGRs are clamped so that WACC − TGR >= min_spread, preventing
+    the Gordon-growth denominator from going to zero or negative when the base
+    spread is narrow. The base case is never clamped (that guard lives in
+    value_dcf / run_dcf); only the perturbed scenarios are protected here.
+    """
+    bear_wacc = base_assumptions.wacc + wacc_flex
+    bear_tgr = base_assumptions.terminal_growth_rate - terminal_growth_flex
+    bear_tgr = min(bear_tgr, bear_wacc - min_spread)
+
+    bull_wacc = base_assumptions.wacc - wacc_flex
+    bull_tgr = base_assumptions.terminal_growth_rate + terminal_growth_flex
+    bull_tgr = min(bull_tgr, bull_wacc - min_spread)
+
     bear = DCFAssumptions(
-        **{
-            **base_assumptions.__dict__,
-            "wacc": base_assumptions.wacc + wacc_flex,
-            "terminal_growth_rate": base_assumptions.terminal_growth_rate - terminal_growth_flex,
-        }
+        **{**base_assumptions.__dict__, "wacc": bear_wacc, "terminal_growth_rate": bear_tgr}
     )
     bull = DCFAssumptions(
-        **{
-            **base_assumptions.__dict__,
-            "wacc": base_assumptions.wacc - wacc_flex,
-            "terminal_growth_rate": base_assumptions.terminal_growth_rate + terminal_growth_flex,
-        }
+        **{**base_assumptions.__dict__, "wacc": bull_wacc, "terminal_growth_rate": bull_tgr}
     )
     return DCFScenarios(
         bear=run_dcf(bear),

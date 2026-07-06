@@ -5,6 +5,35 @@ import { getValuation, recomputeValuation, saveAssumptions, resetAssumptions, ge
 import { fmtNum, fmtPct } from "../format";
 import { renderMarkdownBlocks } from "./ui";
 
+const DEFAULT_ASSUMPTIONS = {
+  wacc: 0.11,
+  terminal_growth: 0.04,
+  initial_growth_rate: 0.10,
+  target_multiple: null,
+  run_rate_growth: null,
+  discount_back_rate: null,
+  discount_back_years: 3,
+  sustainable_roe: null,
+  cost_of_equity: 0.13,
+  growth: 0.05,
+  peer_avg_forward_pe: null,
+  premium_discount: 0.0,
+};
+
+const METHOD_LABELS = {
+  dcf: "DCF",
+  peer_pe: "Peer P/E",
+  ev_ebitda: "EV/EBITDA",
+  reverse_dcf: "Reverse DCF",
+  sotp: "SOTP",
+  primary_na: "N/A",
+  PRIMARY_NA: "N/A",
+};
+function methodLabel(key) {
+  if (!key) return "";
+  return METHOD_LABELS[key] ?? key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
 const SLIDERS_BY_METHOD = {
   dcf: [
     { key: "wacc", label: "WACC", hint: "Weighted Avg Cost of Capital — blended cost of debt & equity", min: 0.05, max: 0.20, step: 0.0025 },
@@ -194,24 +223,7 @@ function SensitivityBar({ label, positive, negative, maxAbs, delay }) {
 
 export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   const [wb, setWb] = useState(null);
-  const [assumptions, setAssumptions] = useState({
-    // DCF
-    wacc: 0.11,
-    terminal_growth: 0.04,
-    initial_growth_rate: 0.10,
-    // EV/EBITDA / reverse_dcf
-    target_multiple: null,
-    run_rate_growth: null,
-    discount_back_rate: null,
-    discount_back_years: 3,
-    // PB/RoE
-    sustainable_roe: null,
-    cost_of_equity: 0.13,
-    growth: 0.05,
-    // Peer P/E
-    peer_avg_forward_pe: null,
-    premium_discount: 0.0,
-  });
+  const [assumptions, setAssumptions] = useState(DEFAULT_ASSUMPTIONS);
   const [primaryMethod, setPrimaryMethod] = useState("dcf");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -229,7 +241,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   const debounce = useRef(null);
   const wbRef = useRef(null);
 
-  function withMethod(next, segs) {
+  const withMethod = useCallback((next, segs) => {
     const method = wbRef.current?.router?.primary_method || primaryMethod;
     if (method === "sotp") {
       return { sotp: { segments: segs ?? segments } };
@@ -240,7 +252,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
       if (next[cfg.key] != null) relevant[cfg.key] = next[cfg.key];
     }
     return { [method]: relevant };
-  }
+  }, [primaryMethod, segments]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -256,7 +268,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         if (savedSegs?.length) setSegments(savedSegs);
       }
       const used = d.primary?.assumptions || {};
-      const merged = { ...assumptions };
+      const merged = { ...DEFAULT_ASSUMPTIONS };
       // DCF
       if (used.wacc != null) merged.wacc = used.wacc;
       if (used.terminal_growth_rate != null) merged.terminal_growth = used.terminal_growth_rate;
@@ -299,7 +311,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         }
       }, 300);
     },
-    [ticker]
+    [ticker, withMethod]
   );
 
   const handleSlider = (key, value) => {
@@ -318,7 +330,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
         setError(e?.response?.data?.detail || e.message);
       }
     }, 400);
-  }, [ticker, assumptions]);
+  }, [ticker, assumptions, withMethod]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -343,8 +355,8 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
     const mos = wb.margin_of_safety || {};
     const computedNumbers = {
       archetype: router.archetype?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-      primary_method: router.primary_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-      cross_check_method: router.cross_check_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+      primary_method: methodLabel(router.primary_method),
+      cross_check_method: methodLabel(router.cross_check_method),
       archetype_reason: router.archetype_reason,
       current_price: `${cur} ${fmtNum(price, 0)}`,
       primary_value_base: primary?.per_share?.base != null ? `${cur} ${fmtNum(primary.per_share.base, 0)}` : "N/A",
@@ -412,11 +424,6 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
   function upside(base) {
     return base && price ? base / price - 1 : null;
   }
-  function fmtUpside(v) {
-    if (v == null) return null;
-    return v >= 0 ? `+${(v * 100).toFixed(1)}%` : `${(v * 100).toFixed(1)}%`;
-  }
-
   return (
     <div className="flex gap-6" style={{ alignItems: "flex-start" }}>
       {/* ─── Left Sidebar: Assumption Sliders ─── */}
@@ -543,7 +550,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
             {router.primary_method && (
               <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--ink-4)", flexShrink: 0 }}>
                 method: <span className="mono" style={{ color: "var(--ink-3)" }}>
-                  {router.primary_method.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase())}
+                  {methodLabel(router.primary_method)}
                 </span>
               </span>
             )}
@@ -683,7 +690,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           >
             <div className="flex items-center justify-between">
               <span className="eyebrow" style={{ fontSize: 10 }}>
-                Cross-Check {comp.status === "agree" ? "✓ Agree" : comp.status === "diverge" ? "⚠ Diverge" : comp.status}
+                Cross-Check {comp.status === "agree" ? "✓ Agree" : comp.status === "diverge" ? "⚠ Diverge" : comp.status === "primary_na" ? "N/A" : methodLabel(comp.status ?? "")}
               </span>
               {comp.gap_pct != null && (
                 <span className="mono" style={{ fontSize: 12, color: comp.status === "agree" ? "var(--up)" : "var(--down)" }}>
@@ -697,7 +704,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
           </motion.div>
         )}
 
-        {/* Margin of Safety */}
+        {/* Discount to Fair Value (formerly "Margin of Safety") */}
         {mos.discount_pct != null && (
           <motion.div
             initial={{ opacity: 0, y: 8 }}
@@ -707,7 +714,9 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
             style={{ padding: 16 }}
           >
             <div className="flex items-center justify-between">
-              <span className="eyebrow" style={{ fontSize: 10 }}>Margin of Safety</span>
+              <span className="eyebrow" style={{ fontSize: 10 }} title="(Fair Value − Price) / Fair Value. Shows how much the price is below our fair value estimate.">
+                Discount to Fair Value
+              </span>
               <div className="flex items-center gap-4">
                 <span className="mono" style={{
                   fontSize: 16, fontWeight: 700,
@@ -722,8 +731,13 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
                 )}
               </div>
             </div>
+            {mos.upside_pct != null && (
+              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }} title="(Fair Value − Price) / Price — conventional Graham/Buffett formula.">
+                Upside to fair value: <span style={{ fontWeight: 600 }}>{fmtPct(mos.upside_pct)}</span>
+              </div>
+            )}
             {mos.note && (
-              <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 4 }}>{mos.note}</div>
+              <div style={{ fontSize: 11, color: "var(--ink-4)", marginTop: 2 }}>{mos.note}</div>
             )}
           </motion.div>
         )}
@@ -922,7 +936,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
 
           {!narrative && !narrativeLoading && !narrativeError && (
             <p style={{ marginTop: 12, fontSize: 12, color: "var(--ink-4)", lineHeight: 1.6 }}>
-              Explains why the {router.primary_method?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()) || "chosen"} method fits this archetype,
+              Explains why the {methodLabel(router.primary_method) || "chosen"} method fits this archetype,
               why these specific assumptions are reasonable, and what would change the conclusion.
               Every number cited is cross-checked against computed values.
             </p>

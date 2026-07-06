@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, useRef } from "react";
-import { Bell, Plus, Trash2, CheckCircle, Clock, ArrowUp, ArrowDown, X } from "lucide-react";
+import { useEffect, useState, useCallback } from "react";
+import { Bell, Plus, Trash2, CheckCircle, Clock, ArrowUp, ArrowDown, X, Brain } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
@@ -356,7 +356,7 @@ export default function PriceAlerts({ currentTicker, onAlertsChange, scoreAlerts
       onAlertsChange?.(data);
     } catch { /* silent */ }
     finally { setLoading(false); }
-  }, []);
+  }, [onAlertsChange]);
 
   useEffect(() => { load(); }, [load]);
 

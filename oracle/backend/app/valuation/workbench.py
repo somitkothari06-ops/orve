@@ -47,21 +47,27 @@ def cross_check(primary: MethodResult, cross: MethodResult, tolerance_pct: float
 
 # --- Margin of safety (§3.4) ------------------------------------------------
 def margin_of_safety(current_price: float, base_value: float, threshold_pct: float = 40.0) -> dict:
-    """Discount of current price to base value, as a % of base value. Flag when
-    the discount clears the threshold. Informational, never advice."""
+    """Discount of current price to base value, as a % of base value (discount_pct).
+    Also returns upside_pct = (base_value - current_price) / current_price * 100,
+    which is the conventional Graham/Buffett 'margin of safety' denominator.
+    The UI displays both, clearly labelled. Flag when discount_pct clears the threshold."""
     if base_value <= 0:
-        return {"discount_pct": None, "flagged": False, "note": "base value not positive"}
+        return {"discount_pct": None, "upside_pct": None, "flagged": False, "note": "base value not positive"}
     discount_pct = (base_value - current_price) / base_value * 100
+    upside_pct = (base_value - current_price) / current_price * 100 if current_price > 0 else None
     if abs(discount_pct) < 0.05:  # kill negative-zero display ("-0.0%")
         discount_pct = 0.0
+    if upside_pct is not None and abs(upside_pct) < 0.05:
+        upside_pct = 0.0
     return {
         "discount_pct": discount_pct,
+        "upside_pct": upside_pct,
         "flagged": discount_pct >= threshold_pct,
         "threshold_pct": threshold_pct,
         "note": (
-            f"price is {discount_pct:.0f}% below base value — clears the {threshold_pct:.0f}% margin-of-safety bar"
+            f"price is {discount_pct:.0f}% below fair value — clears the {threshold_pct:.0f}% discount-to-fair-value bar"
             if discount_pct >= threshold_pct
-            else f"price is {discount_pct:.0f}% {'below' if discount_pct >= 0 else 'above'} base value"
+            else f"price is {discount_pct:.0f}% {'below' if discount_pct >= 0 else 'above'} fair value"
         ),
     }
 

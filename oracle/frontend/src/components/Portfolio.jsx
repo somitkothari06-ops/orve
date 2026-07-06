@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { Plus, Trash2, RefreshCw, TrendingUp, TrendingDown, IndianRupee, BarChart2 } from "lucide-react";
+import { Plus, Trash2, RefreshCw, IndianRupee } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";

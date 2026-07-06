@@ -4,10 +4,10 @@
  * than only "is this specific stock good?"
  */
 import { useEffect, useState, useCallback } from "react";
-import { Search, SlidersHorizontal, Brain, TrendingUp, TrendingDown, Minus, ChevronRight } from "lucide-react";
+import { SlidersHorizontal, Brain, ChevronRight } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
 import { screenerSearch } from "../api";
-import { fmtNum, fmtPct } from "../format";
+import { fmtNum } from "../format";
 
 const VERDICT_COLOR = {
   BUY:   { fg: "var(--up)",   bg: "rgba(34,197,94,0.10)",   border: "rgba(34,197,94,0.30)"   },

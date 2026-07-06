@@ -57,4 +57,12 @@ def search_tickers(query: str, max_results: int = MAX_RESULTS) -> list[dict]:
 
     # Indian listings (.NS/.BO) first — this tool is India-focused.
     out.sort(key=lambda r: 0 if r["symbol"].endswith((".NS", ".BO")) else 1)
-    return out[:max_results]
+    out = out[:max_results]
+
+    # If nothing came back and the query looks like a bare NSE symbol
+    # (all uppercase letters/digits, no dot, ≤20 chars), inject a direct
+    # .NS candidate so the user can still proceed without knowing suffixes.
+    if not out and query.upper() == query and "." not in query and len(query) <= 20 and query.isalnum():
+        out = [{"symbol": f"{query}.NS", "name": query, "exchange": "NSI", "type": "EQUITY"}]
+
+    return out

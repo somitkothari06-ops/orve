@@ -7,7 +7,7 @@ import { renderMarkdownBlocks, GuardBadge } from "./ui";
 import { motion, useScroll, useTransform, useSpring } from "./motion";
 import { TiltCard, Float, EASE, SPRING } from "../design-system";
 
-function ParallaxSection({ children, className, speed = 0.15, delay = 0, style }) {
+function ParallaxSection({ children, className, speed = 0.15, delay: _delay = 0, style }) {
   const ref = useRef(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
   const y = useTransform(scrollYProgress, [0, 1], [40 * speed, -40 * speed]);
@@ -33,14 +33,12 @@ function fmtCurrency(currency, value, decimals = 2) {
 function buildNumbers(data) {
   const f = data.fundamentals || {};
   const m = data.multiples || {};
-  const dcf = data.dcf || {};
   const cone = data.volatility_cone || {};
   const sigs = data.signals || [];
   const rsi = sigs.find(s => s.name.startsWith("RSI"));
   const macd = sigs.find(s => s.name.startsWith("MACD"));
   const trend = sigs.find(s => s.name.startsWith("Trend"));
   const bb = sigs.find(s => s.name.startsWith("Bollinger"));
-  const cs = curSym(data.currency);
   return {
     current_price: fmtCurrency(data.currency, data.current_price),
     blended_fair_value: data.blended.base != null ? fmtCurrency(data.currency, data.blended.base, 0) : "—",
@@ -77,6 +75,18 @@ function buildNumbers(data) {
 
 function computeSignals(data) {
   const { blended, multiples, fundamentals } = data;
+
+  // When the backend cannot produce a valuation (loss-making, insufficient data),
+  // blended.base is null. Fabricating signal verdicts from null upside/MoS produces
+  // misleading numbers (e.g. −953% cushion for IDEA.NS). Return neutral N/A signals.
+  if (blended.base == null) {
+    return [
+      { key: "Value", status: "neutral", label: "Not meaningful", icon: DollarSign },
+      { key: "Quality", status: "neutral", label: "No valuation data", icon: Shield },
+      { key: "Risk", status: "neutral", label: "N/A", icon: Activity },
+    ];
+  }
+
   const upside = blended.upside_pct_base ?? 0;
 
   const value = upside > 20 ? "bullish" : upside > 5 ? "neutral" : "bearish";
@@ -100,7 +110,7 @@ function computeSignals(data) {
 
 function computeRationale(data) {
   const points = [];
-  const { blended, multiples, current_price, fundamentals, company_name, currency } = data;
+  const { blended, multiples, current_price, company_name, currency } = data;
   const shortName = company_name?.split(" ")[0] ?? data.ticker;
   const cs = curSym(currency);
 
@@ -121,9 +131,9 @@ function computeRationale(data) {
   }
 
   if (blended.margin_of_safety_flag) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} margin of safety clears the 40% threshold — a cushion against forecasting errors.`);
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value clears the 40% threshold — a cushion against forecasting errors.`);
   } else if (blended.margin_of_safety_pct != null) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} margin of safety is below the 40% ideal. Downside scenarios warrant attention.`);
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is below the 40% threshold. Downside scenarios warrant attention.`);
   }
 
   return points;
@@ -131,8 +141,33 @@ function computeRationale(data) {
 
 function SpectrumBar({ data }) {
   const { blended, current_price, currency } = data;
-  const prices = [blended.bear, blended.base, blended.bull].filter(p => p != null);
   const cs = curSym(currency);
+
+  // No valuation available (loss-maker, insufficient data) — show a clear N/A state
+  // instead of deriving a spectrum from null/near-zero values.
+  if (blended.base == null) {
+    return (
+      <div style={{ padding: "20px 0 8px" }}>
+        <div style={{ fontSize: 12, color: "var(--ink-4)", textAlign: "center", padding: "16px 0" }}>
+          Valuation not meaningful for this company — DCF and peer multiples require positive earnings.
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 2 }}>Current Price</div>
+            <div className="mono" style={{ fontSize: 16, color: "var(--ink)", fontWeight: 500 }}>
+              {cs}{fmtNum(current_price, 0)}
+            </div>
+          </div>
+          <div>
+            <div className="eyebrow" style={{ marginBottom: 2 }}>Fair Value</div>
+            <div className="mono" style={{ fontSize: 14, color: "var(--ink-4)", fontWeight: 400 }}>N/A</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const prices = [blended.bear, blended.base, blended.bull].filter(p => p != null);
   const min = Math.min(current_price, ...prices);
   const max = Math.max(current_price, ...prices);
   const range = max - min || 1;
@@ -198,7 +233,6 @@ function SpectrumBar({ data }) {
 function VolatilityCone({ data }) {
   const cone = data.volatility_cone;
   const bands = cone?.bands ?? [];
-  const currency = data.currency;
   if (!bands.length) return <div className="eyebrow" style={{ color: "var(--ink-4)", padding: 16, textAlign: "center" }}>No volatility data</div>;
 
   const allPrices = bands.flatMap(b => [b.upper_2sigma, b.lower_2sigma, b.upper_1sigma, b.lower_1sigma]);
@@ -375,7 +409,7 @@ function TerminalFeed({ signals }) {
   )
 }
 
-function SignalChip({ label, status, icon: Icon }) {
+function SignalChip({ label, status, icon: _Icon }) {
   const cls = status === "bullish" ? "bullish" : status === "bearish" ? "bearish" : "neutral";
   const isBull = cls === "bullish";
   const isBear = cls === "bearish";

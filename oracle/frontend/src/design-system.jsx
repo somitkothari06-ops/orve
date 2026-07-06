@@ -173,7 +173,7 @@ export function PageTransition({ children, mode = "void", ...props }) {
 }
 
 /** Stagger children entrance */
-export function StaggerSet({ children, stagger = 0.05, mode = "void", ...props }) {
+export function StaggerSet({ children, stagger = 0.05, mode: _mode = "void", ...props }) {
   return (
     <motion.div
       initial="hidden" animate="visible"
@@ -545,10 +545,9 @@ export function NodeDot({ size = 4, color = "var(--ink)", pulse = false, ...prop
 // COMPOSITE — 3D Tilt Glass Card (combines MACHINA + KINETIC + GLASS)
 // ──────────────────────────────────────────────────────────────────────────────
 
-export function TiltCard({ children, className = "", intensity = 10, glare = true, ...props }) {
+export function TiltCard({ children, className = "", intensity = 10, glare = true, interactive: _interactive, tiltAmount: _tiltAmount, mode: _mode, ...props }) {
   const ref = useRef(null);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
-  const [hover, setHover] = useState(false);
   const mouseX = useMotionValue(0.5);
   const mouseY = useMotionValue(0.5);
   const springX = useSpring(mouseX, SPRING.glass);
@@ -573,8 +572,7 @@ export function TiltCard({ children, className = "", intensity = 10, glare = tru
     <motion.div
       ref={ref}
       onMouseMove={handleMove}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => { setHover(false); mouseX.set(0.5); mouseY.set(0.5); setTilt({ x: 0, y: 0 }); }}
+      onMouseLeave={() => { mouseX.set(0.5); mouseY.set(0.5); setTilt({ x: 0, y: 0 }); }}
       animate={{ rotateX: tilt.x, rotateY: tilt.y }}
       transition={{ type: "spring", stiffness: 300, damping: 30, mass: 0.6 }}
       style={{
