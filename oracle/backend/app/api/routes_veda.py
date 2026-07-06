@@ -570,11 +570,10 @@ def quality_gate(ticker: str):
 def hunting_ground(ticker: str, min_cr: float = Query(500.0), max_cr: float = Query(5000.0)):
     """Check if a stock falls in the hunting ground market-cap band."""
     from app.veda.hunting_ground import check_hunting_ground
-    import yfinance as yf
+    from app.data import store
     mc = None
     try:
-        from app.data.fetch import _YF_SESSION
-        info = yf.Ticker(ticker, session=_YF_SESSION).info or {}
+        info = store.ticker_info(ticker, use_session=True) or {}
         mc_raw = info.get("marketCap")
         if mc_raw:
             mc = mc_raw / 1e7
