@@ -183,6 +183,16 @@ def price_and_statements(
     return fetch.price_and_statements(ticker, period, use_session=use_session)
 
 
+def ticker_financials(ticker: str, *, use_session: bool = False) -> pd.DataFrame:
+    """Raw yfinance `.financials`."""
+    return fetch.ticker_financials(ticker, use_session=use_session)
+
+
+def ticker_balance_sheet(ticker: str, *, use_session: bool = False) -> pd.DataFrame:
+    """Raw yfinance `.balance_sheet`."""
+    return fetch.ticker_balance_sheet(ticker, use_session=use_session)
+
+
 def earnings_dates(ticker: str, *, use_session: bool = True):
     """Raw yfinance `.earnings_dates`."""
     return fetch.earnings_dates(ticker, use_session=use_session)

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Optional
 
-import yfinance as yf
+from app.data import store
 
 
 @dataclass
@@ -65,8 +65,7 @@ def run_quality_gate(ticker: str) -> QualityGateResult:
     result = QualityGateResult(ticker=ticker, passed=True)
 
     try:
-        yf_ticker = yf.Ticker(ticker)
-        info = yf_ticker.info or {}
+        info = store.ticker_info(ticker, use_session=False) or {}
     except Exception as e:
         checks.append(GateCheck(name="data_fetch", passed=False, detail=f"Could not fetch data: {e}", data_available=False))
         result.checks = checks
@@ -80,8 +79,8 @@ def run_quality_gate(ticker: str) -> QualityGateResult:
     # --- Check 1: ROCE >= 15% (3 of 5 years) ---
     roce_passes = 0
     roce_details = []
-    bs = yf_ticker.balance_sheet
-    fs = yf_ticker.financials
+    bs = store.ticker_balance_sheet(ticker, use_session=False)
+    fs = store.ticker_financials(ticker, use_session=False)
     for yr in range(5):
         ebit = _historical_row(fs, "EBIT", yr)
         total_assets = _historical_row(bs, "Total Assets", yr)
@@ -156,7 +155,7 @@ def run_quality_gate(ticker: str) -> QualityGateResult:
 
     # --- Check 6: Listed >= 5 years ---
     try:
-        hist = yf_ticker.history(period="max")
+        hist = store.price_history(ticker, "max", use_session=False)
         if not hist.empty and len(hist) > 0:
             first_date = hist.index[0]
             years_listed = (datetime.now(timezone.utc) - first_date).days / 365.25

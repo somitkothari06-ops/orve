@@ -279,6 +279,16 @@ def price_and_statements(
     return t.history(period=period), t.financials, t.balance_sheet
 
 
+def ticker_financials(ticker: str, *, use_session: bool = False) -> pd.DataFrame:
+    """Raw yfinance `.financials`. Mirrors veda/quality_gate.py."""
+    return _yf_ticker(ticker, use_session).financials
+
+
+def ticker_balance_sheet(ticker: str, *, use_session: bool = False) -> pd.DataFrame:
+    """Raw yfinance `.balance_sheet`. Mirrors veda/quality_gate.py."""
+    return _yf_ticker(ticker, use_session).balance_sheet
+
+
 def earnings_dates(ticker: str, *, use_session: bool = True):
     """Raw yfinance `.earnings_dates`. Mirrors earnings/tracker.py."""
     return _yf_ticker(ticker, use_session).earnings_dates
