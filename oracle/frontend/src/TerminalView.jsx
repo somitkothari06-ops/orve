@@ -280,31 +280,39 @@ function NeuralBackground() {
   );
 }
 
-// Global "Data as of …" freshness chip — reads /api/data-status once on mount.
-// Silent (renders nothing) until the pipeline is live and reporting a date.
+// Global data provenance + freshness chip — reads /api/data-status once on
+// mount. Shows the source (green "NSE official close" once the own-data pipeline
+// is live) and the last exchange close ingested. Silent until data is reporting.
 function DataFreshness() {
-  const [asOf, setAsOf] = useState(null);
+  const [status, setStatus] = useState(null);
   useEffect(() => {
     let alive = true;
     getDataStatus()
-      .then(d => { if (alive) setAsOf(d?.last_ingested_date ?? null); })
+      .then(d => { if (alive) setStatus(d ?? null); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
-  if (!asOf) return null;
+  const asOf = status?.last_ingested_date;
+  const official = !!status?.official;
+  const source = status?.source;
+  if (!asOf && !source) return null;
   let label = asOf;
   try {
-    label = new Date(asOf + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    if (asOf) label = new Date(asOf + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
   } catch { /* keep ISO */ }
+  const dot = official ? "var(--up)" : "var(--ink-4)";
+  const tip = official
+    ? `Prices sourced directly from NSE's official end-of-day bhavcopy${asOf ? `, as of ${asOf} close` : ""}. Not a third-party feed.`
+    : `Live market data${asOf ? `, as of ${asOf}` : ""}.`;
   return (
-    <span title={`Market data current as of ${asOf} (last exchange close ingested)`}
+    <span title={tip}
       style={{
         display: "inline-flex", alignItems: "center", gap: 6,
         fontSize: 11, fontFamily: "var(--mono)", color: "var(--ink-4)",
-        letterSpacing: "0.04em", whiteSpace: "nowrap",
+        letterSpacing: "0.04em", whiteSpace: "nowrap", cursor: "help",
       }}>
-      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--up)", display: "inline-block" }} />
-      Data as of {label}
+      <span style={{ width: 6, height: 6, borderRadius: "50%", background: dot, display: "inline-block" }} />
+      {official && source ? source : "Data"}{label ? ` · as of ${label}` : ""}
     </span>
   );
 }

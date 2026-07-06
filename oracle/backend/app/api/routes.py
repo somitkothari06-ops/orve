@@ -54,13 +54,24 @@ router = APIRouter()
 
 @router.get("/data-status")
 def data_status():
-    """Market-data freshness for the global 'Data as of …' banner."""
+    """Market-data freshness + provenance for the global banner.
+
+    `official` is True once prices are served from our own ingested NSE bhavcopy
+    (ORVE_PRICES_FROM_DB=1) — the trust signal that the numbers come straight
+    from the exchange, not a third-party feed.
+    """
+    import os
     from app.data import store
     try:
         last = store.last_ingested_date()
     except Exception:  # noqa: BLE001 — never 500 the banner
         last = None
-    return {"last_ingested_date": last}
+    official = os.getenv("ORVE_PRICES_FROM_DB") == "1"
+    return {
+        "last_ingested_date": last,
+        "official": official,
+        "source": "NSE official close" if official else "Live market feed",
+    }
 
 
 from app.api.cache import cache, TTL_ANALYZE, TTL_PEERS, TTL_EARNINGS, TTL_MACRO, TTL_BIZ, TTL_HOLDING, TTL_QUOTE, TTL_BULK, TTL_OPTIONS
