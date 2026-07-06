@@ -29,7 +29,7 @@ import logging
 import sqlite3
 import threading
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -216,7 +216,8 @@ def search_quotes(query: str, *, max_results: int) -> list[dict]:
 # ── Typed convenience API (Task 1.1) + quote write-through demo (Gate 3.3) ─────
 
 def _today_ist() -> date:
-    return (datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+    """Today's date in IST (UTC+5:30) — the exchange calendar ORVE runs on."""
+    return (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
 
 
 def get_price_history(ticker: str, period: str = "2y") -> pd.DataFrame:
