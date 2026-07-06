@@ -37,7 +37,7 @@ jobs:
         working-directory: oracle/backend
         run: pip install -r requirements.txt
 
-      - name: Run ingest
+      - name: Run price ingest
         working-directory: oracle/backend
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -50,3 +50,18 @@ jobs:
           else
             python -m app.data.ingest.bhavcopy
           fi
+
+      - name: Refresh corporate actions (last 45 days)
+        # Only on the normal nightly path (skip during a price-only backfill run).
+        if: ${{ github.event.inputs.from_date == '' }}
+        working-directory: oracle/backend
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          python - <<'PY'
+          from datetime import date, timedelta
+          from app.data.ingest.corp_actions import ingest_range
+          today = date.today()
+          ingest_range(today - timedelta(days=45), today)
+          PY
