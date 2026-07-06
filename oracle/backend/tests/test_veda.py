@@ -118,22 +118,30 @@ def test_sovrenn_none_input():
 
 # ─── DB model tests ──────────────────────────────────────────────────
 
+_TEST_USER_ID = "test-user-fixture"
+
+
 def test_universe_stock_create_and_query():
     from datetime import datetime, timezone
     session = get_session()
     try:
-        s = VedaUniverseStock(ticker="VEDATEST.NS", company_name="VEDA Test Co",
+        s = VedaUniverseStock(user_id=_TEST_USER_ID, ticker="VEDATEST.NS",
+                              company_name="VEDA Test Co",
                               sector="Technology", notes="test",
                               added_at=datetime.now(timezone.utc))
         session.add(s)
         session.commit()
 
-        found = session.get(VedaUniverseStock, "VEDATEST.NS")
+        found = session.query(VedaUniverseStock).filter_by(
+            user_id=_TEST_USER_ID, ticker="VEDATEST.NS"
+        ).first()
         assert found is not None
         assert found.company_name == "VEDA Test Co"
         assert found.is_active == 1
     finally:
-        session.query(VedaUniverseStock).filter_by(ticker="VEDATEST.NS").delete()
+        session.query(VedaUniverseStock).filter_by(
+            user_id=_TEST_USER_ID, ticker="VEDATEST.NS"
+        ).delete()
         session.commit()
         session.close()
 
@@ -142,7 +150,8 @@ def test_universe_stock_soft_delete():
     from datetime import datetime, timezone
     session = get_session()
     try:
-        s = VedaUniverseStock(ticker="DELETEST.NS", company_name="Delete Test",
+        s = VedaUniverseStock(user_id=_TEST_USER_ID, ticker="DELETEST.NS",
+                              company_name="Delete Test",
                               added_at=datetime.now(timezone.utc))
         session.add(s)
         session.commit()
@@ -150,10 +159,14 @@ def test_universe_stock_soft_delete():
         s.is_active = 0
         session.commit()
 
-        active = session.query(VedaUniverseStock).filter_by(ticker="DELETEST.NS", is_active=1).first()
+        active = session.query(VedaUniverseStock).filter_by(
+            user_id=_TEST_USER_ID, ticker="DELETEST.NS", is_active=1
+        ).first()
         assert active is None
     finally:
-        session.query(VedaUniverseStock).filter_by(ticker="DELETEST.NS").delete()
+        session.query(VedaUniverseStock).filter_by(
+            user_id=_TEST_USER_ID, ticker="DELETEST.NS"
+        ).delete()
         session.commit()
         session.close()
 

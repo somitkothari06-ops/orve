@@ -43,12 +43,15 @@ def test_loss_maker_disables_dcf_and_pe():
     assert d.primary_method == "sotp"
 
 
-def test_single_business_it_routes_to_dcf():
+def test_it_services_routes_to_franchise():
+    # IT Services companies (INFY, TCS, Wipro class) are valued on peer P/E as
+    # primary — mature sector, deep comparables, market prices on earnings multiples.
+    # Archetype was changed from SINGLE_BUSINESS → FRANCHISE; this test documents
+    # the current intended behaviour.
     d = route(sector="Technology", industry="Information Technology Services", is_loss_maker=False)
-    assert d.archetype == Archetype.SINGLE_BUSINESS
-    assert d.primary_method == "dcf"
-    assert d.cross_check_method == "ev_ebitda"
-    assert d.gates["dcf"]["enabled"] is True
+    assert d.archetype == Archetype.FRANCHISE
+    assert d.primary_method == "peer_pe"
+    assert d.gates["peer_pe"]["enabled"] is True
 
 
 def test_infra_routes_to_ev_ebitda_reverse_dcf():

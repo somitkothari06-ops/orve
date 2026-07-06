@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.data.dataset import CompanyDataset
 from app.db.models import CompanyFinancials
@@ -16,7 +16,7 @@ def to_company_financials(ds: CompanyDataset) -> CompanyFinancials:
     """Map a dataset to a typed ORM row. Missing figures stay NULL (never 0)."""
     return CompanyFinancials(
         ticker=ds.ticker,
-        fetched_at=datetime.utcnow(),
+        fetched_at=datetime.now(timezone.utc),
         basis=ds.basis,
         price_currency=ds.price_currency,
         financial_currency=ds.financial_currency,
