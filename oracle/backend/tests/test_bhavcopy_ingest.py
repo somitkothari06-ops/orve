@@ -256,3 +256,18 @@ def test_ingest_merges_delivery_end_to_end(monkeypatch):
     # a symbol not in the delivery map stays NULL
     other = conn.execute("SELECT delivery_pct FROM eod_prices WHERE symbol='SYM1'").fetchone()[0]
     assert other is None
+
+
+# ── freshness helper ──────────────────────────────────────────────────────────
+
+def test_last_ingested_date_returns_max_success():
+    conn = _mem_conn()
+    bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 1), "SUCCESS", 1200, None)
+    bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 3), "SUCCESS", 1200, None)
+    bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 4), "EMPTY", 0, None)  # not counted
+    assert store.last_ingested_date(conn) == "2026-07-03"
+
+
+def test_last_ingested_date_none_when_empty():
+    conn = _mem_conn()
+    assert store.last_ingested_date(conn) is None

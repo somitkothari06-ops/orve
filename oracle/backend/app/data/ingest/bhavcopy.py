@@ -490,9 +490,11 @@ def main(argv: list[str] | None = None) -> int:
         summary = backfill(start, end, series=series)
         return 0 if summary.get("FAILED", 0) == 0 else 1
 
-    if not args.date:
-        ap.error("provide --date, or --from and --to")
-    target = datetime.strptime(args.date, "%Y-%m-%d").date()
+    if args.date:
+        target = datetime.strptime(args.date, "%Y-%m-%d").date()
+    else:
+        # No date given → today in IST (the nightly-cron default).
+        target = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
     status = ingest_nse(target, series=series)
     return 0 if status in ("SUCCESS", "EMPTY") else 1
 

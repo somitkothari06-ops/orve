@@ -1,0 +1,52 @@
+name: Ingest NSE bhavcopy (nightly)
+
+# Runs the daily NSE end-of-day ingest into the hosted Turso market-data DB.
+# No laptop involved — GitHub's runners do the download; Turso holds the data;
+# the Render app reads it. Times are UTC (GitHub cron is always UTC).
+
+on:
+  schedule:
+    - cron: "0 14 * * *"    # 19:30 IST — NSE files are reliably up by ~19:00
+    - cron: "30 16 * * *"   # 22:00 IST — retry pass for anything that FAILED
+  workflow_dispatch:        # manual "Run workflow" button, for testing / gap-fills
+    inputs:
+      date:
+        description: "Trade date YYYY-MM-DD (blank = today IST)"
+        required: false
+      from_date:
+        description: "Backfill start YYYY-MM-DD (use with 'to')"
+        required: false
+      to_date:
+        description: "Backfill end YYYY-MM-DD (use with 'from')"
+        required: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: oracle/backend/requirements.txt
+
+      - name: Install dependencies
+        working-directory: oracle/backend
+        run: pip install -r requirements.txt
+
+      - name: Run ingest
+        working-directory: oracle/backend
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          if [ -n "${{ github.event.inputs.from_date }}" ] && [ -n "${{ github.event.inputs.to_date }}" ]; then
+            python -m app.data.ingest.bhavcopy --from "${{ github.event.inputs.from_date }}" --to "${{ github.event.inputs.to_date }}"
+          elif [ -n "${{ github.event.inputs.date }}" ]; then
+            python -m app.data.ingest.bhavcopy --date "${{ github.event.inputs.date }}"
+          else
+            python -m app.data.ingest.bhavcopy
+          fi

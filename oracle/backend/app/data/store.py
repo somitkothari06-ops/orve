@@ -26,6 +26,7 @@ not invent a parallel taxonomy.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -83,16 +84,41 @@ CREATE TABLE IF NOT EXISTS quote_cache (
 """
 
 
-def _conn() -> sqlite3.Connection:
-    """Open a connection to market_data.db, creating the schema once."""
-    global _schema_ready
+# Split the DDL into individual statements so schema creation works on both
+# sqlite3 (local/dev/tests) and libSQL/Turso (prod) — libSQL has no executescript.
+_SCHEMA_STATEMENTS = [s.strip() for s in _SCHEMA_DDL.split(";") if s.strip() and not s.strip().startswith("--")]
+
+
+def _dbapi_connect():
+    """Return a DB-API connection to the market-data store.
+
+    Production (Turso): if TURSO_DATABASE_URL is set, connect to the hosted
+    libSQL database — SQLite-compatible, so every execute/executemany/commit in
+    this codebase works unchanged. The ingester (GitHub Actions) writes to it and
+    the Render app reads from it; neither keeps data on anyone's laptop.
+
+    Dev / tests / no-env: a local sqlite3 file at market_data.db. This is the
+    default and the only path exercised by the test suite.
+    """
+    url = os.getenv("TURSO_DATABASE_URL")
+    token = os.getenv("TURSO_AUTH_TOKEN")
+    if url:
+        import libsql  # provided by the `libsql` package; only needed in prod
+        # Remote connection to the Turso primary. (Embedded-replica mode — a
+        # synced local file for faster reads — is a later optimisation.)
+        return libsql.connect(database=url, auth_token=token)
     _MARKET_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(_MARKET_DB_PATH))
+    return sqlite3.connect(str(_MARKET_DB_PATH))
+
+
+def _conn():
+    """Open a connection to the market-data store, creating the schema once."""
+    global _schema_ready
+    conn = _dbapi_connect()
     if not _schema_ready:
         with _SCHEMA_LOCK:
             if not _schema_ready:
-                conn.executescript(_SCHEMA_DDL)
-                conn.commit()
+                ensure_schema(conn)
                 _schema_ready = True
     return conn
 
@@ -108,10 +134,29 @@ def connect() -> sqlite3.Connection:
     return _conn()
 
 
-def ensure_schema(conn: sqlite3.Connection) -> None:
-    """Create the market-data schema on an arbitrary connection (e.g. a test's
-    temp DB). Idempotent — every table is CREATE TABLE IF NOT EXISTS."""
-    conn.executescript(_SCHEMA_DDL)
+def last_ingested_date(conn=None) -> str | None:
+    """Most recent trade_date with a SUCCESS ingest, or None. Powers the app's
+    'Data as of …' freshness banner and staleness alerting."""
+    own = conn is None
+    if own:
+        conn = connect()
+    try:
+        row = conn.execute(
+            "SELECT MAX(target_date) FROM ingest_log WHERE status = 'SUCCESS'"
+        ).fetchone()
+        return row[0] if row else None
+    finally:
+        if own:
+            conn.close()
+
+
+def ensure_schema(conn) -> None:
+    """Create the market-data schema on an arbitrary connection (a test's temp
+    DB, or a fresh Turso database). Idempotent — every table is CREATE TABLE IF
+    NOT EXISTS. Runs statements individually so it works on libSQL too (no
+    executescript there)."""
+    for stmt in _SCHEMA_STATEMENTS:
+        conn.execute(stmt)
     conn.commit()
 
 
