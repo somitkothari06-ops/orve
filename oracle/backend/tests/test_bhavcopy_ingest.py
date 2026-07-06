@@ -187,7 +187,7 @@ def test_backfill_skips_already_done_days():
     bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 1), "SUCCESS", 1200, None)
     bc.log_ingest(conn, "nse_bhavcopy", date(2026, 7, 2), "EMPTY", 0, None)
     calls = []
-    def fake_ingest(d, series=None, conn=None, session=None):
+    def fake_ingest(d, series=None, conn=None, session=None, **kwargs):
         calls.append(d)
         return "SUCCESS"
     summary = bc.backfill(date(2026, 7, 1), date(2026, 7, 3), conn=conn,
@@ -200,19 +200,20 @@ def test_backfill_skips_already_done_days():
 def test_backfill_throttles_only_after_network_days():
     conn = _mem_conn()
     slept = []
-    def fake_ingest(d, series=None, conn=None, session=None):
+    def fake_ingest(d, series=None, conn=None, session=None, **kwargs):
         # weekends return EMPTY (no network); weekdays SUCCESS (network)
         return "EMPTY" if d.weekday() >= 5 else "SUCCESS"
     # 2026-07-03 Fri (SUCCESS), 07-04 Sat (EMPTY), 07-05 Sun (EMPTY), 07-06 Mon (SUCCESS)
     bc.backfill(date(2026, 7, 3), date(2026, 7, 6), conn=conn,
                 ingest=fake_ingest, throttle=2.0, sleep=slept.append)
     # throttle only after the two SUCCESS days, and not after the final day.
-    assert slept == [2.0]  # 07-03 SUCCESS (throttled), 07-06 SUCCESS is last (no throttle)
+    # 07-03, 07-04, 07-05 each throttle; 07-06 is last (no throttle).
+    assert slept == [2.0, 2.0, 2.0]
 
 
 def test_backfill_counts_failures():
     conn = _mem_conn()
-    def fake_ingest(d, series=None, conn=None, session=None):
+    def fake_ingest(d, series=None, conn=None, session=None, **kwargs):
         return "FAILED"
     summary = bc.backfill(date(2026, 7, 6), date(2026, 7, 6), conn=conn,
                           ingest=fake_ingest, sleep=lambda s: None)
@@ -271,3 +272,17 @@ def test_last_ingested_date_returns_max_success():
 def test_last_ingested_date_none_when_empty():
     conn = _mem_conn()
     assert store.last_ingested_date(conn) is None
+
+
+def test_backfill_mode_missing_file_is_empty_not_failed(monkeypatch):
+    """A missing historical file on a non-holiday weekday must resolve to EMPTY
+    instantly in backfill mode (no retry storm, no calendar dependence)."""
+    conn = _mem_conn()
+    monkeypatch.setattr(bc, "download_bhavcopy", lambda t, session=None: (None, "udiff"))
+    slept = []
+    # 2018-02-13 (Mahashivratri) — a real NSE holiday the calendar doesn't know.
+    status = bc.ingest_nse(date(2018, 2, 13), conn=conn, treat_missing_as_empty=True,
+                           retries=1, sleep=slept.append)
+    assert status == "EMPTY"
+    assert slept == []  # no retries/backoff
+    assert conn.execute("SELECT status FROM ingest_log").fetchone()[0] == "EMPTY"

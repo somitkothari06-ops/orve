@@ -364,14 +364,20 @@ def ingest_nse(
     backoff=_RETRY_BACKOFF,
     sleep=time.sleep,
     fetch_delivery=download_delivery,
+    treat_missing_as_empty: bool = False,
 ) -> str:
     """Ingest one date. Returns status: 'SUCCESS' | 'EMPTY' | 'FAILED'.
 
     * We ALWAYS attempt the download first (muhurat sessions produce a real file
       on an otherwise-holiday date — trust the file over the calendar).
-    * Only if the file is genuinely absent do we consult the calendar: a
-      weekend/holiday -> EMPTY (expected, exit 0); a trading day -> retry, then
-      FAILED (exit 1).
+    * Daily mode (default): a missing file on a weekend/known-holiday -> EMPTY;
+      on an apparent trading day -> retry with backoff, then FAILED.
+    * Backfill mode (`treat_missing_as_empty=True`): a missing historical file
+      means "no trading that day" (holiday or absent archive), so it becomes
+      EMPTY immediately — no long retries and no dependence on the holiday
+      calendar (which only needs to be right for *today*, not all of history).
+      A whole broken URL would then show as EMPTY across every date, which is
+      obvious in the backfill summary (0 SUCCESS).
     """
     own_conn = conn is None
     if own_conn:
@@ -401,7 +407,14 @@ def ingest_nse(
                                 target, n, fmt, enriched)
                     return "SUCCESS"
 
-            # No valid file. Weekend/holiday → expected empty.
+            # No valid file. Backfill mode: absent historical file = no trading
+            # that day → EMPTY immediately (skip calendar + long retries).
+            if treat_missing_as_empty:
+                log_ingest(conn, job, target, "EMPTY", 0, None)
+                logger.info("bhavcopy %s: no file (backfill) — EMPTY", target)
+                return "EMPTY"
+
+            # Daily mode. Weekend/known holiday → expected empty.
             if target.weekday() >= 5 or is_nse_holiday(target):
                 log_ingest(conn, job, target, "EMPTY", 0, None)
                 logger.info("bhavcopy %s: no file on holiday/weekend — EMPTY", target)
@@ -443,9 +456,12 @@ def backfill(
     ingest=ingest_nse,
 ) -> dict:
     """Backfill [start, end] inclusive. Skips days already SUCCESS/EMPTY in
-    ingest_log (resumable), throttles between network days, and returns a
-    summary count by status. Weekends/known holidays are cheap (EMPTY), so the
-    loop walks every calendar day and lets ingest_nse classify each.
+    ingest_log (resumable), throttles between requests, and returns a summary
+    count by status.
+
+    Runs each day in `treat_missing_as_empty` mode: a missing historical file
+    is no-trading (EMPTY) and resolves in a single request — no 12.5-minute
+    retry storm on old holidays, and no reliance on the holiday calendar.
     """
     own_conn = conn is None
     if own_conn:
@@ -459,11 +475,12 @@ def backfill(
                 summary["SKIPPED"] += 1
                 d += _ONE_DAY
                 continue
-            status = ingest(d, series=series, conn=conn, session=session)
+            status = ingest(d, series=series, conn=conn, session=session,
+                            treat_missing_as_empty=True, retries=1)
             summary[status] = summary.get(status, 0) + 1
-            # Only pause after a real network fetch (SUCCESS/FAILED); weekend/
-            # holiday EMPTYs that never hit the network don't need throttling.
-            if status in ("SUCCESS", "FAILED") and d < end:
+            # Every non-skipped day makes at least one request (the existence
+            # probe), so throttle after each one (except the last).
+            if d < end:
                 sleep(throttle)
             d += _ONE_DAY
         logger.info("backfill %s..%s: %s", start, end, summary)
