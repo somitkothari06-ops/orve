@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import yfinance as yf
+from app.data import store
 
 # ─── Curated peer universe ─────────────────────────────────────────────────────
 # Format: list of ((sector_substring, industry_keyword), [tickers])
@@ -332,8 +332,7 @@ def _fetch_peer_metrics(ticker: str) -> dict | None:
     real numbers instead of collapsing to an empty list."""
     try:
         try:
-            from app.data.fetch import _YF_SESSION
-            info = yf.Ticker(ticker, session=_YF_SESSION).info or {}
+            info = store.ticker_info(ticker, use_session=True) or {}
         except Exception:
             info = {}
         if not (info.get("currentPrice") or info.get("regularMarketPrice")):
