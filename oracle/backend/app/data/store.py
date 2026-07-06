@@ -239,6 +239,21 @@ def get_price_history(ticker: str, period: str = "2y") -> pd.DataFrame:
     return fetch.price_history(ticker, period, use_session=True, auto_adjust=True)
 
 
+def adjusted_history(isin: str, start: str | None = None, conn: sqlite3.Connection | None = None) -> pd.DataFrame:
+    """Split/bonus-adjusted OHLCV for `isin` from local market_data.db (Task 2.5).
+    Continuous series across splits, matching yfinance auto_adjust. Empty
+    DataFrame if the instrument has no ingested rows yet."""
+    from app.data import adjust
+    own = conn is None
+    if own:
+        conn = connect()
+    try:
+        return adjust.adjusted_history(conn, isin, start)
+    finally:
+        if own:
+            conn.close()
+
+
 def _read_cached_quote(symbol: str, as_of: str) -> dict | None:
     conn = _conn()
     try:
