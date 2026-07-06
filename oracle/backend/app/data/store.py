@@ -1,0 +1,316 @@
+"""app/data/store.py — the single Data Store choke point.
+
+Every module that needs market data (prices, quotes, company info, statements,
+corporate actions, ticker search) goes through THIS module. Callers never
+reach the market-data vendor directly and never know where the data
+physically came from.
+
+Phase 1 (current state) is a PURE RELOCATION. The store delegates to the
+low-level primitives in `app/data/fetch.py` — the only module permitted to
+touch the vendor package. Behaviour is byte-for-byte identical to the old
+inline call sites; the `use_session` flags below preserve each site's original
+session choice. Later phases swap the internals to serve from our own ingested
+`market_data.db` first, with the fallback chain writing through — and NO caller
+changes when that happens. That is the whole point of the choke point.
+
+Local DB: `market_data.db`, deliberately SEPARATE from the app DB (`oracle.db`).
+A corruption or rebuild of market data must never be able to touch user data
+(portfolios, alerts, journal). Phase 1 creates the schema (Task 1.2) and
+demonstrates the write-through on the quote path; Phases 2–3 fill the price and
+fundamentals tables from our own ingestion.
+
+Provenance reuses `contract.py`'s `Source` enum (Source.MARKET_DATA) — we do
+not invent a parallel taxonomy.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+
+from app.data import fetch
+from app.data.contract import Source
+
+logger = logging.getLogger(__name__)
+
+# ── market_data.db location — beside oracle.db, but a distinct file ────────────
+_MARKET_DB_PATH = Path(__file__).resolve().parents[3] / "data" / "market_data.db"
+_SCHEMA_LOCK = threading.Lock()
+_schema_ready = False
+
+_SCHEMA_DDL = """
+CREATE TABLE IF NOT EXISTS eod_prices (
+  isin TEXT NOT NULL, trade_date TEXT NOT NULL,
+  symbol TEXT NOT NULL, series TEXT NOT NULL,
+  open REAL, high REAL, low REAL, close REAL, prev_close REAL,
+  volume INTEGER, turnover REAL,
+  delivery_qty INTEGER, delivery_pct REAL,
+  source TEXT NOT NULL, ingested_at TEXT NOT NULL,
+  PRIMARY KEY (isin, trade_date)
+);
+CREATE TABLE IF NOT EXISTS symbol_map (
+  symbol TEXT NOT NULL, isin TEXT NOT NULL,
+  valid_from TEXT NOT NULL, valid_to TEXT,
+  company_name TEXT, PRIMARY KEY (symbol, valid_from)
+);
+CREATE TABLE IF NOT EXISTS corporate_actions (
+  isin TEXT NOT NULL, ex_date TEXT NOT NULL,
+  action_type TEXT NOT NULL,
+  ratio_num REAL, ratio_den REAL, amount REAL,
+  raw_text TEXT, source TEXT, PRIMARY KEY (isin, ex_date, action_type)
+);
+CREATE TABLE IF NOT EXISTS ingest_log (
+  job TEXT NOT NULL, target_date TEXT NOT NULL,
+  status TEXT NOT NULL,
+  rows INTEGER, error TEXT, ran_at TEXT NOT NULL,
+  PRIMARY KEY (job, target_date, ran_at)
+);
+-- Phase 1 write-through cache for quotes. Keyed by symbol (not ISIN yet — the
+-- symbol↔ISIN master arrives in Phase 3). Kept distinct from eod_prices, whose
+-- rows are unadjusted official bhavcopy figures from Phase 2 ingestion.
+CREATE TABLE IF NOT EXISTS quote_cache (
+  symbol TEXT NOT NULL, as_of TEXT NOT NULL,
+  payload TEXT NOT NULL, source TEXT NOT NULL,
+  cached_at TEXT NOT NULL,
+  PRIMARY KEY (symbol, as_of)
+);
+"""
+
+
+def _conn() -> sqlite3.Connection:
+    """Open a connection to market_data.db, creating the schema once."""
+    global _schema_ready
+    _MARKET_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(_MARKET_DB_PATH))
+    if not _schema_ready:
+        with _SCHEMA_LOCK:
+            if not _schema_ready:
+                conn.executescript(_SCHEMA_DDL)
+                conn.commit()
+                _schema_ready = True
+    return conn
+
+
+def market_db_path() -> Path:
+    """Expose the DB path for ops/health checks and tests."""
+    return _MARKET_DB_PATH
+
+
+# ── Typed return shapes (Task 1.1). Every datum carries as_of + source. ────────
+
+@dataclass
+class Quote:
+    ticker: str
+    price: float | None
+    prev_close: float | None
+    day_change_pct: float | None
+    currency: str
+    as_of: date
+    source: Source
+    is_delayed: bool = True
+
+
+@dataclass
+class CompanyInfo:
+    ticker: str
+    name: str | None
+    sector: str | None
+    industry: str | None
+    shares_outstanding: float | None
+    market_cap: float | None
+    as_of: date
+    source: Source
+
+
+@dataclass
+class Fundamentals:
+    """Fields that valuation/build.py and Fundamentals.jsx actually consume,
+    surfaced from the raw yfinance info dict. Enumerated here so a future
+    primary-source (XBRL) implementation has an explicit contract to satisfy:
+      trailing_pe, forward_pe, price_to_book, market_cap, enterprise_value,
+      ebitda, total_debt, total_cash, free_cashflow, trailing_eps,
+      book_value, return_on_equity, revenue, profit_margins, currency.
+    """
+    ticker: str
+    raw: dict
+    as_of: date
+    source: Source
+
+
+# ── Raw passthrough accessors — the Phase-1 migration workhorses ──────────────
+# These return EXACTLY what the old inline yfinance calls returned, so the 12
+# call sites change only which module they import from. Screener/NSE fallback
+# logic stays in the callers (it is not yfinance and does not belong to the
+# choke point yet); only the yfinance primitive itself moves here.
+
+def ticker_info(ticker: str, *, use_session: bool = True) -> dict:
+    """Raw yfinance `.info` dict."""
+    return fetch.ticker_info(ticker, use_session=use_session)
+
+
+def probe_info(ticker: str) -> dict:
+    """`.info` via yfinance's default session (session=None). Used by the
+    ticker-search `.NS` probe fallback."""
+    return fetch.ticker_info(ticker, use_session=False)
+
+
+def price_history(
+    ticker: str,
+    period: str,
+    *,
+    use_session: bool = True,
+    auto_adjust: bool = False,
+) -> pd.DataFrame:
+    """Raw yfinance `.history(period=...)`."""
+    return fetch.price_history(
+        ticker, period, use_session=use_session, auto_adjust=auto_adjust
+    )
+
+
+def price_and_statements(
+    ticker: str,
+    period: str,
+    *,
+    use_session: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(history, financials, balance_sheet) from one ticker object."""
+    return fetch.price_and_statements(ticker, period, use_session=use_session)
+
+
+def earnings_dates(ticker: str, *, use_session: bool = True):
+    """Raw yfinance `.earnings_dates`."""
+    return fetch.earnings_dates(ticker, use_session=use_session)
+
+
+def analyst_data(ticker: str, *, use_session: bool = False) -> tuple:
+    """(recommendations_df, analyst_price_targets_dict)."""
+    return fetch.analyst_data(ticker, use_session=use_session)
+
+
+def actions_with_info(ticker: str, *, use_session: bool = True) -> tuple[pd.DataFrame, dict]:
+    """(actions_df, info_dict) from one ticker object."""
+    return fetch.actions_with_info(ticker, use_session=use_session)
+
+
+def search_quotes(query: str, *, max_results: int) -> list[dict]:
+    """Raw yfinance `Search(query).quotes` list."""
+    return fetch.search_quotes(query, max_results=max_results)
+
+
+# ── Typed convenience API (Task 1.1) + quote write-through demo (Gate 3.3) ─────
+
+def _today_ist() -> date:
+    return (datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+
+
+def get_price_history(ticker: str, period: str = "2y") -> pd.DataFrame:
+    """Adjusted daily OHLCV (same shape yfinance.history returns). Phase 1
+    delegates to the fallback-aware fetch layer; Phase 2 serves from local DB."""
+    return fetch.price_history(ticker, period, use_session=True, auto_adjust=True)
+
+
+def _read_cached_quote(symbol: str, as_of: str) -> dict | None:
+    conn = _conn()
+    try:
+        row = conn.execute(
+            "SELECT payload FROM quote_cache WHERE symbol=? AND as_of=?",
+            (symbol.upper(), as_of),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    import json
+    return json.loads(row[0])
+
+
+def _write_cached_quote(symbol: str, as_of: str, payload: dict, source: str) -> None:
+    import json
+    conn = _conn()
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO quote_cache (symbol, as_of, payload, source, cached_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (symbol.upper(), as_of, json.dumps(payload), source,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_quote(ticker: str) -> Quote:
+    """Last close / prev close / day change for one ticker, with write-through
+    to market_data.db. The FIRST call for a ticker+day fetches via the fallback
+    chain and writes through; the SECOND serves from the DB (logged) — this is
+    the mechanism Phase 2 generalises to full EOD serving.
+
+    Note: this typed accessor is additive. The byte-sensitive lightweight quote
+    used by Watchlist/Portfolio still lives in api/quote.py; this does not alter
+    it. Phases 2+ migrate that path onto this write-through once DB serving is
+    proven safe.
+    """
+    symbol = ticker.upper()
+    as_of = _today_ist().isoformat()
+
+    cached = _read_cached_quote(symbol, as_of)
+    if cached is not None:
+        logger.info("store.get_quote: served %s from market_data.db (as_of %s)", symbol, as_of)
+        return Quote(
+            ticker=ticker,
+            price=cached.get("price"),
+            prev_close=cached.get("prev_close"),
+            day_change_pct=cached.get("day_change_pct"),
+            currency=cached.get("currency", "INR"),
+            as_of=date.fromisoformat(as_of),
+            source=Source.MARKET_DATA,
+        )
+
+    info = ticker_info(ticker, use_session=True)
+    price = info.get("currentPrice") or info.get("regularMarketPrice")
+    prev_close = info.get("previousClose") or info.get("regularMarketPreviousClose")
+    day_change_pct = None
+    if price and prev_close and prev_close > 0:
+        day_change_pct = round((price - prev_close) / prev_close * 100, 2)
+    currency = info.get("currency", "INR")
+
+    payload = {"price": price, "prev_close": prev_close,
+               "day_change_pct": day_change_pct, "currency": currency}
+    _write_cached_quote(symbol, as_of, payload, Source.MARKET_DATA.value)
+    logger.info("store.get_quote: fetched %s live, wrote through to market_data.db", symbol)
+
+    return Quote(
+        ticker=ticker, price=price, prev_close=prev_close,
+        day_change_pct=day_change_pct, currency=currency,
+        as_of=date.fromisoformat(as_of), source=Source.MARKET_DATA,
+    )
+
+
+def get_company_info(ticker: str) -> CompanyInfo:
+    """Name/sector/industry/shares/market-cap, from the raw info dict."""
+    info = ticker_info(ticker, use_session=True)
+    return CompanyInfo(
+        ticker=ticker,
+        name=info.get("shortName") or info.get("longName"),
+        sector=info.get("sector"),
+        industry=info.get("industry"),
+        shares_outstanding=info.get("sharesOutstanding"),
+        market_cap=info.get("marketCap"),
+        as_of=_today_ist(),
+        source=Source.MARKET_DATA,
+    )
+
+
+def get_fundamentals(ticker: str) -> Fundamentals:
+    """The fundamentals fields consumed by valuation/build.py and
+    Fundamentals.jsx, surfaced from the raw info dict (see docstring above)."""
+    info = ticker_info(ticker, use_session=True)
+    return Fundamentals(
+        ticker=ticker, raw=info, as_of=_today_ist(), source=Source.MARKET_DATA,
+    )

@@ -236,6 +236,73 @@ def fetch_stock_data(ticker: str = DEFAULT_TICKER, period: str = "2y") -> StockD
     return result
 
 
+# ── Low-level yfinance primitives (the ONLY yfinance surface in the codebase) ──
+# Every other module reaches these through app/data/store.py, never yfinance
+# directly. These are deliberately thin: each mirrors exactly one historical
+# call site so the data-store migration is a pure relocation, not a rewrite.
+# The `use_session` flag preserves the original call's session choice — some
+# call sites passed the curl_cffi Chrome session, others used yfinance's
+# default; changing that would change behaviour, so it is threaded through.
+
+def _yf_ticker(ticker: str, use_session: bool = True):
+    """Construct a yf.Ticker with or without the shared curl_cffi session."""
+    return yf.Ticker(ticker, session=_YF_SESSION if use_session else None)
+
+
+def ticker_info(ticker: str, *, use_session: bool = True) -> dict:
+    """Raw yfinance `.info` dict. Mirrors `yf.Ticker(t, session=...).info`."""
+    return _yf_ticker(ticker, use_session).info
+
+
+def price_history(
+    ticker: str,
+    period: str,
+    *,
+    use_session: bool = True,
+    auto_adjust: bool = False,
+) -> pd.DataFrame:
+    """Raw yfinance `.history(period=...)`. Mirrors the scattered
+    `yf.Ticker(t).history(period=..., auto_adjust=...)` call sites."""
+    return _yf_ticker(ticker, use_session).history(period=period, auto_adjust=auto_adjust)
+
+
+def price_and_statements(
+    ticker: str,
+    period: str,
+    *,
+    use_session: bool = False,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Return (history, financials, balance_sheet) from ONE ticker object.
+    Mirrors veda/intel.py's single-object usage so no extra round trips are
+    introduced by the migration."""
+    t = _yf_ticker(ticker, use_session)
+    return t.history(period=period), t.financials, t.balance_sheet
+
+
+def earnings_dates(ticker: str, *, use_session: bool = True):
+    """Raw yfinance `.earnings_dates`. Mirrors earnings/tracker.py."""
+    return _yf_ticker(ticker, use_session).earnings_dates
+
+
+def analyst_data(ticker: str, *, use_session: bool = False) -> tuple:
+    """Return (recommendations_df, analyst_price_targets_dict). Mirrors
+    earnings/tracker.py's `yf.Ticker(t).recommendations`/`.analyst_price_targets`."""
+    t = _yf_ticker(ticker, use_session)
+    return t.recommendations, (t.analyst_price_targets or {})
+
+
+def actions_with_info(ticker: str, *, use_session: bool = True) -> tuple[pd.DataFrame, dict]:
+    """Return (actions_df, info_dict) from ONE ticker object. Mirrors
+    routes.py corporate_actions, which reads both off the same object."""
+    t = _yf_ticker(ticker, use_session)
+    return t.actions, t.info
+
+
+def search_quotes(query: str, *, max_results: int) -> list[dict]:
+    """Raw yfinance `Search(query).quotes`. Mirrors ticker_search.py."""
+    return yf.Search(query, max_results=max_results).quotes
+
+
 def latest_price(stock: StockData) -> float:
     return float(stock.price_history["Close"].iloc[-1])
 
