@@ -20,27 +20,39 @@ function ValueBar({ data }) {
     const pad = (hi - lo) * 0.08 || 1;
     const span = hi - lo + 2 * pad;
     const pos = (v) => ((v - lo + pad) / span) * 100;
-    return (<div style={{ padding: "44px 0 40px", position: "relative" }}>
+    return (<div style={{ padding: "4px 0 40px", position: "relative" }}>
+      {/* Legend — always readable, never overlaps even when scenarios cluster */}
+      <div style={{ display: "flex", justifyContent: "center", gap: 24, marginBottom: 24, flexWrap: "wrap" }}>
+        <LegendItem color="var(--down)" label="BEAR" value={`${currency} ${fmtNum(blended.bear, 0)}`} />
+        <LegendItem color="var(--ink)" label="BASE" value={`${currency} ${fmtNum(blended.base, 0)}`} big />
+        <LegendItem color="var(--up)" label="BULL" value={`${currency} ${fmtNum(blended.bull, 0)}`} />
+      </div>
       <div style={{ position: "relative", height: 4 }}>
         {/* full faint rail */}
         <div style={{ position: "absolute", inset: 0, background: "var(--line)", borderRadius: 2 }} />
         {/* bear→bull gradient segment */}
         <div style={{ position: "absolute", left: `${pos(blended.bear)}%`, width: `${pos(blended.bull) - pos(blended.bear)}%`, height: 4, background: "linear-gradient(90deg, var(--down), var(--ink-4) 50%, var(--up))", borderRadius: 2 }} />
-        {/* scenario ticks above */}
-        <Tick pct={pos(blended.bear)} color="var(--down)" label="BEAR" value={`${currency} ${fmtNum(blended.bear, 0)}`} />
-        <Tick pct={pos(blended.base)} color="var(--ink)" label="BASE" value={`${currency} ${fmtNum(blended.base, 0)}`} big />
-        <Tick pct={pos(blended.bull)} color="var(--up)" label="BULL" value={`${currency} ${fmtNum(blended.bull, 0)}`} />
+        {/* position marks (no text — the legend carries the numbers) */}
+        <Mark pct={pos(blended.bear)} color="var(--down)" />
+        <Mark pct={pos(blended.base)} color="var(--ink)" big />
+        <Mark pct={pos(blended.bull)} color="var(--up)" />
         {/* price marker below */}
         <PriceMarker pct={pos(current_price)} value={`${currency} ${fmtNum(current_price, 0)}`} />
       </div>
     </div>);
 }
 
-function Tick({ pct, color, label, value, big }) {
-    return (<div style={{ position: "absolute", bottom: "calc(100% + 6px)", left: `${pct}%`, transform: "translateX(-50%)", textAlign: "center", whiteSpace: "nowrap" }}>
-      <div style={{ fontSize: 9, letterSpacing: "0.12em", color, fontWeight: 600 }}>{label}</div>
-      <div className="mono" style={{ fontSize: big ? 13 : 11, color, fontWeight: 600 }}>{value}</div>
-      <div style={{ width: 1.5, height: 8, background: color, margin: "2px auto 0" }} />
+function LegendItem({ color, label, value, big }) {
+    return (<div style={{ display: "inline-flex", alignItems: "center", gap: 7, whiteSpace: "nowrap" }}>
+      <span style={{ width: 8, height: 8, borderRadius: 2, background: color, flexShrink: 0 }} />
+      <span style={{ fontSize: 9, letterSpacing: "0.12em", color, fontWeight: 600 }}>{label}</span>
+      <span className="mono" style={{ fontSize: big ? 14 : 12, color, fontWeight: 600 }}>{value}</span>
+    </div>);
+}
+
+function Mark({ pct, color, big }) {
+    return (<div style={{ position: "absolute", bottom: "calc(100% + 2px)", left: `${pct}%`, transform: "translateX(-50%)" }}>
+      <div style={{ width: big ? 2.5 : 1.5, height: big ? 12 : 8, background: color, borderRadius: 1 }} />
     </div>);
 }
 
