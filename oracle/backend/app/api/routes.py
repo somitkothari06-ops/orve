@@ -641,12 +641,9 @@ def narrative(request: NarrativeRequest):
 @router.get("/corporate-actions/{ticker}")
 def corporate_actions(ticker: str):
     """Return dividend history, bonus shares, and stock splits for a ticker."""
-    import yfinance as yf
+    from app.data import store
     try:
-        from app.data.fetch import _YF_SESSION
-        t = yf.Ticker(ticker, session=_YF_SESSION)
-        actions = t.actions
-        info = t.info
+        actions, info = store.actions_with_info(ticker, use_session=True)
         currency = info.get("currency", "INR")
 
         dividends = []
