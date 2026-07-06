@@ -146,12 +146,18 @@ def seed_all(conn=None, *, symbols=None, fetch_history=None, throttle: float = 1
         conn = store.connect()
     try:
         targets = symbols if symbols is not None else _known_symbols(conn)
+        n_targets = len(targets)
+        logger.info("yf seed starting: %d symbols to seed", n_targets)
         total = {"symbols": 0, "rows": 0, "splits": 0}
         for symbol, isin in targets:
             r, s = seed_symbol(symbol, isin, conn, fetch_history=fetch_history)
             total["symbols"] += 1
             total["rows"] += r
             total["splits"] += s
+            # Heartbeat every 50 symbols so the log shows progress, not silence.
+            if total["symbols"] % 50 == 0:
+                logger.info("yf seed progress: %d/%d symbols, %d rows filled",
+                            total["symbols"], n_targets, total["rows"])
             if throttle:
                 sleep(throttle)
         logger.info("yf seed complete: %s", total)
