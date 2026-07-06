@@ -22,7 +22,6 @@ import Portfolio from "./components/Portfolio";
 import Options from "./components/Options";
 import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
 import Intelligence from "./components/Intelligence";
-import Discover from "./components/Discover";
 import TrackRecord from "./components/TrackRecord";
 import Journal, { LogModal } from "./components/Journal";
 import { PageTransition, StaggerSet, Float, EASE, SPRING } from "./design-system";
@@ -653,10 +652,6 @@ export default function TerminalView() {
             ORACLE RESEARCH & VALUATION ENGINE
           </div>
         </motion.div>
-        {/* Discover is the empty-state home — "what should I look at?" */}
-        <div style={{ position: "relative", zIndex: 1, width: "100%", maxWidth: 900, marginTop: 60, padding: "0 20px 120px" }}>
-          <Discover onSelectTicker={(t) => { loadTicker(t); setActive("Snapshot"); }} />
-        </div>
       </div>
     );
   }
