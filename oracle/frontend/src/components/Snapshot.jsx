@@ -99,7 +99,9 @@ function computeSignals(data) {
 
   const mosPct = blended.margin_of_safety_pct ?? 0;
   const risk = mosPct >= 30 ? "bullish" : mosPct >= 15 ? "neutral" : "bearish";
-  const riskLabel = risk === "bullish" ? `${fmtPct(mosPct)} cushion` : `${fmtPct(mosPct)} cushion`;
+  const riskLabel = mosPct < 0 ? "No margin of safety"
+    : mosPct >= 30 ? `${fmtPct(mosPct)} safety cushion`
+    : `Thin cushion (${fmtPct(mosPct)})`;
 
   return [
     { key: "Value", status: value, label: valueLabel, icon: DollarSign },
@@ -123,17 +125,23 @@ function computeRationale(data) {
   }
 
   if (multiples.pe_current != null && multiples.pe_historical_avg != null) {
+    const overFair = blended.base != null && blended.base < current_price;
     if (multiples.pe_current < multiples.pe_historical_avg) {
-      points.push(`P/E of ${fmtNum(multiples.pe_current)} sits below its ${fmtNum(multiples.pe_historical_avg)} historical average, suggesting a value entry.`);
+      // Reconcile the tension when P/E looks cheap but the cash-flow model is cautious.
+      points.push(overFair
+        ? `On P/E, ${fmtNum(multiples.pe_current)}× is below its own ${fmtNum(multiples.pe_historical_avg)}× historical average — cheaper than the market has priced it before, even though the cash-flow model is more cautious.`
+        : `P/E of ${fmtNum(multiples.pe_current)}× sits below its ${fmtNum(multiples.pe_historical_avg)}× historical average — inexpensive relative to its own history.`);
     } else {
-      points.push(`P/E of ${fmtNum(multiples.pe_current)} trades above the ${fmtNum(multiples.pe_historical_avg)} historical average.`);
+      points.push(`P/E of ${fmtNum(multiples.pe_current)}× trades above its ${fmtNum(multiples.pe_historical_avg)}× historical average.`);
     }
   }
 
   if (blended.margin_of_safety_flag) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value clears the 40% threshold — a cushion against forecasting errors.`);
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value clears the 40% safety threshold — a real cushion against forecasting errors.`);
+  } else if (blended.margin_of_safety_pct != null && blended.margin_of_safety_pct >= 0) {
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is below the 40% safety threshold — a thinner cushion than we'd want before acting.`);
   } else if (blended.margin_of_safety_pct != null) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is below the 40% threshold. Downside scenarios warrant attention.`);
+    points.push(`Trading above fair value, there is no margin of safety — the price already bakes in optimistic assumptions.`);
   }
 
   return points;
@@ -220,9 +228,9 @@ function SpectrumBar({ data }) {
           </div>
         </motion.div>
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.45 }}>
-          <div className="eyebrow" style={{ marginBottom: 2 }}>Upside</div>
+          <div className="eyebrow" style={{ marginBottom: 2 }}>{isUp ? "Upside" : "Downside"}</div>
           <div className="mono" style={{ fontSize: 16, color: isUp ? "var(--up)" : "var(--down)", fontWeight: 500 }}>
-            {isUp ? "+" : ""}{fmtPct(upside)}
+            {isUp ? "+" : "−"}{fmtPct(Math.abs(upside))}
           </div>
         </motion.div>
       </div>
@@ -482,7 +490,9 @@ export default function Snapshot({ data, onSeeDetails }) {
           {isUp ? "Undervalued" : "Overvalued"} by {fmtPct(Math.abs(upside))}
         </h2>
         <p style={{ fontSize: 12, color: "var(--ink-3)", margin: "0 0 8px", lineHeight: 1.5 }}>
-          Current price {cs}{fmtNum(data.current_price, 0)} vs blended fair value of {cs}{fmtNum(data.blended.base, 0)}
+          Current price {cs}{fmtNum(data.current_price, 0)} vs{" "}
+          <span title="A weighted mix of the valuation methods that fit this company (e.g. DCF, peer P/E, EV/EBITDA) — not a single model."
+            style={{ borderBottom: "1px dotted var(--ink-4)", cursor: "help" }}>blended fair value</span> of {cs}{fmtNum(data.blended.base, 0)}
           {data.blended.bear != null && data.blended.bull != null && (
             <> (range {cs}{fmtNum(data.blended.bear, 0)}–{cs}{fmtNum(data.blended.bull, 0)})</>
           )}
@@ -566,7 +576,7 @@ export default function Snapshot({ data, onSeeDetails }) {
           animate={{ opacity: 1 }}
           transition={{ delay: 0.4 }}
           style={{ marginTop: 14, paddingTop: 14, borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span className="eyebrow">VEDA Score</span>
+          <span className="eyebrow">ORVE Verdict</span>
           {(() => {
             const v = data.intelligence?.verdict;
             const vColor = v === "BUY" ? "var(--up)" : v === "AVOID" ? "var(--down)" : "var(--ink-3)";
