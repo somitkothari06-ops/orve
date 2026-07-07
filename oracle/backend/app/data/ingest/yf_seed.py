@@ -128,17 +128,29 @@ def _int(v):
     return int(f) if f is not None else None
 
 
-def _known_symbols(conn, active_window_days: int = _ACTIVE_WINDOW_DAYS) -> list[tuple[str, str]]:
+def _known_symbols(conn, active_window_days: int = _ACTIVE_WINDOW_DAYS,
+                   skip_seeded: bool = False) -> list[tuple[str, str]]:
     """(symbol, isin) pairs worth seeding: regular EQ-series equities that
     traded within the active window, with clean alphanumeric symbols (skips
-    rights/when-issued markers like FOO-RE that yfinance never lists)."""
+    rights/when-issued markers like FOO-RE that yfinance never lists).
+
+    skip_seeded=True drops symbols that already have YFINANCE rows — this makes
+    the seed RESUMABLE: if it stalls or is killed, re-running continues from
+    where it stopped instead of re-fetching everything. (Left False by default
+    so callers computing the total universe / progress denominator see the full
+    list.)"""
     cutoff = (date.today() - timedelta(days=active_window_days)).isoformat()
     rows = conn.execute(
         "SELECT symbol, isin, MAX(trade_date) AS mx FROM eod_prices "
         "WHERE series='EQ' GROUP BY symbol HAVING mx >= ?",
         (cutoff,),
     )
-    return [(s, i) for s, i, _mx in rows if s and s.isalnum()]
+    targets = [(s, i) for s, i, _mx in rows if s and s.isalnum()]
+    if skip_seeded:
+        seeded = {r[0] for r in conn.execute(
+            "SELECT DISTINCT symbol FROM eod_prices WHERE source='YFINANCE'")}
+        targets = [(s, i) for s, i in targets if s not in seeded]
+    return targets
 
 
 def seed_symbol(symbol: str, isin: str, conn, *, fetch_history=None) -> tuple[int, int]:
@@ -184,9 +196,10 @@ def seed_all(conn=None, *, symbols=None, fetch_history=None, throttle: float = 1
     if own:
         conn = store.connect()
     try:
-        targets = symbols if symbols is not None else _known_symbols(conn)
+        # Resumable: skip symbols already seeded so a re-run continues, not restarts.
+        targets = symbols if symbols is not None else _known_symbols(conn, skip_seeded=True)
         n_targets = len(targets)
-        logger.info("yf seed starting: %d symbols to seed", n_targets)
+        logger.info("yf seed starting: %d symbols left to seed (resumable)", n_targets)
         total = {"symbols": 0, "rows": 0, "splits": 0}
         for symbol, isin in targets:
             r, s = seed_symbol(symbol, isin, conn, fetch_history=fetch_history)

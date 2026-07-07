@@ -118,3 +118,16 @@ def test_seed_all_iterates_known_symbols():
     df = _yf_history(["2015-01-01"], [10.0])
     total = yf_seed.seed_all(conn, fetch_history=lambda t: df, sleep=lambda s: None)
     assert total["symbols"] == 2 and total["rows"] == 2
+
+
+def test_seed_is_resumable_skips_already_seeded():
+    conn = _conn()
+    # Two active NSE symbols; one already has YFINANCE rows (seeded last run).
+    conn.execute("INSERT INTO eod_prices VALUES ('INE_A','2026-07-01','AAA','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+    conn.execute("INSERT INTO eod_prices VALUES ('INE_B','2026-07-01','BBB','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+    conn.execute("INSERT INTO eod_prices VALUES ('INE_A','2015-01-01','AAA','EQ',1,1,1,1,1,1,0,NULL,NULL,'YFINANCE','now')")
+    conn.commit()
+    full = {s for s, _ in yf_seed._known_symbols(conn)}
+    remaining = {s for s, _ in yf_seed._known_symbols(conn, skip_seeded=True)}
+    assert full == {"AAA", "BBB"}
+    assert remaining == {"BBB"}  # AAA already seeded -> skipped on resume
