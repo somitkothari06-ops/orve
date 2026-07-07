@@ -53,24 +53,55 @@ def test_seed_never_overwrites_official_rows():
     assert conn.execute("SELECT close, source FROM eod_prices WHERE trade_date='2015-01-01'").fetchone() == (100.0, "YFINANCE")
 
 
-def test_seed_harvests_splits():
+def test_seed_harvests_splits_and_unadjusts_prices():
     conn = _conn()
-    df = _yf_history(["2015-01-01", "2015-06-01"], [100.0, 50.0], splits=[0.0, 2.0])
+    # Yahoo's Close is ALREADY split-adjusted: pre-split rows show 50, not the
+    # true traded 100. The seed must store the un-adjusted raw (100).
+    df = _yf_history(["2015-01-01", "2015-06-01"], [50.0, 50.0], splits=[0.0, 2.0])
     n, s = yf_seed.seed_symbol("INFY", "INE009A01021", conn, fetch_history=lambda t: df)
     assert s == 1
     row = conn.execute("SELECT action_type, ratio_num, ratio_den, source FROM corporate_actions").fetchone()
     assert row == ("SPLIT", 2.0, 1.0, "YFINANCE")
+    pre = conn.execute("SELECT close FROM eod_prices WHERE trade_date='2015-01-01'").fetchone()[0]
+    post = conn.execute("SELECT close FROM eod_prices WHERE trade_date='2015-06-01'").fetchone()[0]
+    assert pre == 100.0  # un-adjusted back to true raw
+    assert post == 50.0  # on/after ex-date untouched
 
 
 def test_seeded_split_makes_series_continuous():
     conn = _conn()
-    # raw: 1000 before the 2:1 split, 500 after — a fake -50% without adjustment
+    # Yahoo-style input: continuous split-adjusted series (500 throughout) with
+    # a 2:1 split marker. Stored raw must be 1000 pre-split / 500 post, and the
+    # re-adjusted series must be continuous again.
     df = _yf_history(
         ["2015-01-01", "2015-01-02", "2015-06-01", "2015-06-02"],
-        [1000.0, 1000.0, 500.0, 500.0], splits=[0.0, 0.0, 2.0, 0.0])
+        [500.0, 500.0, 500.0, 500.0], splits=[0.0, 0.0, 2.0, 0.0])
     yf_seed.seed_symbol("INFY", "INE009A01021", conn, fetch_history=lambda t: df)
+    raw_pre = conn.execute("SELECT close FROM eod_prices WHERE trade_date='2015-01-01'").fetchone()[0]
+    assert raw_pre == 1000.0
     adj = adjusted_history(conn, "INE009A01021")
     assert adj["Close"].pct_change().abs().max() < 0.30  # no fake crash at the split
+    assert abs(float(adj["Close"].iloc[0]) - 500.0) < 0.01  # lines up with post-split level
+
+
+def test_seed_blends_raw_with_official_bhavcopy_across_split():
+    """The exact real-world failure this guards: official bhavcopy rows are raw,
+    Yahoo rows are split-adjusted. After un-adjusting, both eras must form ONE
+    consistent raw series that the adjustment engine makes continuous."""
+    conn = _conn()
+    # Official (raw) rows around a 2020 split: 1000 before, 500 after.
+    conn.execute("INSERT INTO eod_prices VALUES "
+                 "('INE009A01021','2019-06-01','INFY','EQ',1000,1000,1000,1000,1000,1000,0,NULL,NULL,'NSE','now')")
+    conn.execute("INSERT INTO eod_prices VALUES "
+                 "('INE009A01021','2020-06-02','INFY','EQ',500,500,500,500,500,2000,0,NULL,NULL,'NSE','now')")
+    conn.commit()
+    # Yahoo seed covering 2015 (already ÷2 by Yahoo) with the split marker in 2020.
+    df = _yf_history(["2015-01-01", "2020-06-01"], [500.0, 500.0], splits=[0.0, 2.0])
+    yf_seed.seed_symbol("INFY", "INE009A01021", conn, fetch_history=lambda t: df)
+    adj = adjusted_history(conn, "INE009A01021")
+    # Whole history should sit flat at 500 — no boundary jump, no double adjustment.
+    assert adj["Close"].pct_change().abs().max() < 0.30
+    assert abs(float(adj["Close"].iloc[0]) - 500.0) < 0.01
 
 
 def test_seed_all_iterates_known_symbols():

@@ -42,20 +42,59 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 _ACTIVE_WINDOW_DAYS = 730
 
 
+def _unadjust_factors(df) -> "dict":
+    """Per-row multiplier to convert Yahoo's split-adjusted OHLC back to TRUE
+    raw traded prices.
+
+    CRITICAL correctness detail: even with auto_adjust=False, Yahoo's Close is
+    ALREADY back-adjusted for splits (only dividends are excluded). Our
+    eod_prices table holds raw bhavcopy prices and adjust.py divides by split
+    factors — so storing Yahoo rows as-is would get split-adjusted TWICE (a
+    2:1 split would show pre-split history at a quarter of reality). We invert
+    Yahoo's adjustment here: multiply each row before an ex-date by the product
+    of all later split factors, so seeded rows are raw and one engine adjusts
+    everything consistently.
+    """
+    factors = []  # (timestamp, factor) ascending
+    if "Stock Splits" in df.columns:
+        for ts, ratio in df["Stock Splits"].items():
+            f = _num(ratio)
+            if f and f > 0 and f != 1.0:
+                factors.append((ts, f))
+    cum = {}
+    for ts in df.index:
+        m = 1.0
+        for ex_ts, f in factors:
+            if ts < ex_ts:
+                m *= f
+        cum[ts] = m
+    return cum
+
+
 def rows_from_history(df, symbol: str, isin: str) -> list[EodRow]:
-    """Convert a raw yfinance .history() DataFrame into EodRows (series 'EQ',
-    delivery/turnover/prev_close left NULL — yfinance doesn't provide them)."""
+    """Convert a yfinance .history(auto_adjust=False) DataFrame into raw-price
+    EodRows (series 'EQ'; delivery/turnover/prev_close left NULL — yfinance
+    doesn't provide them). Yahoo's split adjustment is inverted so stored
+    prices are true raw, matching bhavcopy convention."""
+    cum = _unadjust_factors(df)
     rows: list[EodRow] = []
     for ts, r in df.iterrows():
         trade_date = ts.date().isoformat() if hasattr(ts, "date") else str(ts)[:10]
+        m = cum.get(ts, 1.0)
+        vol = _num(r.get("Volume"))
         rows.append(EodRow(
             isin=isin, trade_date=trade_date, symbol=symbol, series="EQ",
-            open=_num(r.get("Open")), high=_num(r.get("High")),
-            low=_num(r.get("Low")), close=_num(r.get("Close")),
-            prev_close=None, volume=_int(r.get("Volume")), turnover=None,
-            delivery_qty=None, delivery_pct=None,
+            open=_scale(_num(r.get("Open")), m), high=_scale(_num(r.get("High")), m),
+            low=_scale(_num(r.get("Low")), m), close=_scale(_num(r.get("Close")), m),
+            prev_close=None,
+            volume=int(vol / m) if vol is not None and m else _int(vol),
+            turnover=None, delivery_qty=None, delivery_pct=None,
         ))
     return rows
+
+
+def _scale(v, m):
+    return v * m if v is not None else None
 
 
 def splits_from_history(df, isin: str) -> list[tuple]:

@@ -144,3 +144,28 @@ def test_store_wrapper_delegates():
     _add_action(conn, "INE0000007", "2025-03-10", "SPLIT", 2, 1)
     df = store.adjusted_history("INE0000007", conn=conn)
     assert _max_daily_move(df) < 0.30
+
+
+def test_same_event_from_two_sources_not_double_counted():
+    """Yahoo records a 1:1 bonus as SPLIT 2.0; NSE records it as BONUS 1:1.
+    Both on the same ex-date must count ONCE (factor 2), not compound to 4."""
+    conn = _conn()
+    _seed_prices(conn, "INE0000008", pre_level=1000.0, post_level=500.0, ex_date="2025-03-10")
+    conn.execute("INSERT OR REPLACE INTO corporate_actions VALUES "
+                 "('INE0000008','2025-03-10','BONUS',1,1,NULL,'Bonus 1:1','NSE')")
+    conn.execute("INSERT OR REPLACE INTO corporate_actions VALUES "
+                 "('INE0000008','2025-03-10','SPLIT',2,1,NULL,'yfinance split 2.0','YFINANCE')")
+    conn.commit()
+    df = adjusted_history(conn, "INE0000008")
+    assert _max_daily_move(df) < 0.30
+    assert abs(df["Close"].iloc[0] - 500.0) < 1.0  # 1000/2, NOT 1000/4
+
+
+def test_yfinance_only_action_still_used():
+    conn = _conn()
+    _seed_prices(conn, "INE0000009", pre_level=1000.0, post_level=500.0, ex_date="2025-03-10")
+    conn.execute("INSERT OR REPLACE INTO corporate_actions VALUES "
+                 "('INE0000009','2025-03-10','SPLIT',2,1,NULL,'yfinance split 2.0','YFINANCE')")
+    conn.commit()
+    df = adjusted_history(conn, "INE0000009")
+    assert abs(df["Close"].iloc[0] - 500.0) < 1.0  # Yahoo-only date still adjusts

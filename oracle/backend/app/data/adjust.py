@@ -54,17 +54,32 @@ def action_factor(action_type: str, ratio_num: float | None, ratio_den: float | 
 
 def _load_actions(conn, isin: str) -> list[tuple[str, float]]:
     """Return [(ex_date_iso, factor)] for adjusting actions of this ISIN,
-    compounding same-day actions (split AND bonus on one ex-date multiply)."""
+    compounding same-day actions (split AND bonus on one ex-date multiply).
+
+    Cross-source dedup: the SAME corporate event can be recorded twice — Yahoo
+    folds a 1:1 bonus into its splits column as SPLIT 2.0, while the exchange
+    feed records it as BONUS 1:1. Compounding both would double-count (×4
+    instead of ×2). Rule: on any ex-date where an exchange-sourced action
+    exists, YFINANCE rows for that date are ignored; Yahoo rows are used only
+    when they're the sole source for that date.
+    """
     rows = conn.execute(
-        "SELECT ex_date, action_type, ratio_num, ratio_den FROM corporate_actions "
+        "SELECT ex_date, action_type, ratio_num, ratio_den, source FROM corporate_actions "
         "WHERE isin = ? AND action_type IN ('SPLIT','BONUS')",
         (isin,),
     ).fetchall()
+    grouped: dict[str, list[tuple]] = {}
+    for ex_date, atype, num, den, source in rows:
+        grouped.setdefault(ex_date, []).append((atype, num, den, source))
     by_date: dict[str, float] = {}
-    for ex_date, atype, num, den in rows:
-        f = action_factor(atype, num, den)
-        if f != 1.0:
-            by_date[ex_date] = by_date.get(ex_date, 1.0) * f
+    for ex_date, acts in grouped.items():
+        exchange_acts = [a for a in acts if (a[3] or "").upper() != "YFINANCE"]
+        use = exchange_acts if exchange_acts else acts
+        f_total = 1.0
+        for atype, num, den, _src in use:
+            f_total *= action_factor(atype, num, den)
+        if f_total != 1.0:
+            by_date[ex_date] = f_total
     return sorted(by_date.items())
 
 

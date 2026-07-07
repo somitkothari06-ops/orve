@@ -90,7 +90,11 @@ def validate(tickers: list[str], *, tolerance_pct: float = 1.0, period: str = "2
         from app.data import fetch
 
         def get_theirs(t):  # noqa: E306
-            return fetch.price_history(t, period, use_session=True, auto_adjust=True)
+            # auto_adjust=False on purpose: Yahoo's plain Close is split-adjusted
+            # but NOT dividend-adjusted — exactly the convention our
+            # adjusted_history produces. Comparing against auto_adjust=True
+            # (dividend-adjusted) would falsely fail every dividend payer.
+            return fetch.price_history(t, period, use_session=True, auto_adjust=False)
 
     return [validate_ticker(t, tolerance_pct=tolerance_pct, get_ours=get_ours, get_theirs=get_theirs)
             for t in tickers]
