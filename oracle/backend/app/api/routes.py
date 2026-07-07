@@ -111,6 +111,22 @@ def search(q: str = ""):
     return {"results": search_tickers(q)}
 
 
+def _bs_latest(balance_sheet: pd.DataFrame, *row_labels: str) -> float | None:
+    """Most-recent value of the first matching balance-sheet row. yfinance's
+    `info.totalCash` is frequently missing for Indian names (present for debt but
+    not cash) — the balance sheet still carries it, so this is the fallback."""
+    try:
+        for label in row_labels:
+            if label in balance_sheet.index:
+                series = balance_sheet.loc[label].dropna()
+                if len(series):
+                    val = series.sort_index().iloc[-1]
+                    return float(val) if val is not None else None
+    except (KeyError, TypeError, IndexError, AttributeError):
+        pass
+    return None
+
+
 def _cagr(financials: pd.DataFrame, row_label: str) -> float | None:
     """Compute compound annual growth rate from a yfinance financials row."""
     try:
@@ -320,7 +336,17 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
             "market_cap": stock.info.get("marketCap"),        # price ccy already
             "shares_outstanding": stock.info.get("sharesOutstanding"),
             "total_debt": _fxv(stock.info.get("totalDebt"), _fx),
-            "total_cash": _fxv(stock.info.get("totalCash"), _fx),
+            # info.totalCash is often None for Indian tickers even when debt is
+            # present — fall back to the balance-sheet cash line so cash-rich,
+            # debt-free names (e.g. INFY) don't render as "net debt".
+            "total_cash": _fxv(
+                stock.info.get("totalCash")
+                or _bs_latest(stock.balance_sheet,
+                              "Cash And Cash Equivalents",
+                              "Cash Cash Equivalents And Short Term Investments",
+                              "Cash And Short Term Investments"),
+                _fx,
+            ),
             "ebitda": _fxv(stock.info.get("ebitda"), _fx),
             "return_on_equity": stock.info.get("returnOnEquity"),
             "debt_to_equity": stock.info.get("debtToEquity"),

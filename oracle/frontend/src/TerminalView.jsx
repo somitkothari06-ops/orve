@@ -468,7 +468,7 @@ export default function TerminalView() {
   // Seeded from localStorage so recent tickers survive page reloads.
   // Bump the version suffix whenever the analyze response shape changes so
   // stale entries from an older deploy are dropped instead of rendered.
-  const LS_CACHE_KEY = "orve_ticker_cache_v4";
+  const LS_CACHE_KEY = "orve_ticker_cache_v5";
   const LS_MAX = 5; // keep the 5 most-recently-used tickers
   const LS_TTL_MS = 6 * 60 * 60 * 1000; // 6h — re-fetch anything older
   const tickerCache = useRef((() => {
@@ -486,6 +486,7 @@ export default function TerminalView() {
       localStorage.removeItem("orve_ticker_cache_v1");
       localStorage.removeItem("orve_ticker_cache_v2");
       localStorage.removeItem("orve_ticker_cache_v3");
+      localStorage.removeItem("orve_ticker_cache_v4");
     } catch { /* corrupt storage — start fresh */ }
     return new Map();
   })());
