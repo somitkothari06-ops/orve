@@ -95,7 +95,9 @@ export default function Overview({ data }) {
                 by {fmtPct(Math.abs(blended.upside_pct_base))}.
                 {blended.margin_of_safety_flag
                   ? " That clears the 40% margin-of-safety bar."
-                  : ` Margin of safety sits at ${fmtPct(blended.margin_of_safety_pct)}, short of the 40% bar.`}
+                  : blended.margin_of_safety_pct >= 0
+                    ? ` The ${fmtPct(blended.margin_of_safety_pct)} margin of safety is short of the 40% bar.`
+                    : " Trading above fair value, there's no margin of safety."}
               </>) : (
                 <>Insufficient data to compute a fair-value range for {data.company_name.split(" ")[0]}. Neither DCF (no usable cash-flow data) nor peer multiples could be calculated reliably.</>
               )}
@@ -112,8 +114,8 @@ export default function Overview({ data }) {
       <StaggerChildren staggerDelay={0.08}>
         <Grid cols={4}>
           <GlassCard><Panel pad={16}><MiniStat caption="Intrinsic · base" num={blended.base} prefix={`${currency} `} /></Panel></GlassCard>
-          <GlassCard><Panel pad={16}><MiniStat caption="Upside to base" num={blended.upside_pct_base} decimals={1} suffix="%" tone={blended.upside_pct_base >= 0 ? "up" : "down"} /></Panel></GlassCard>
-          <GlassCard><Panel pad={16}><MiniStat caption="Discount to fair value" num={blended.margin_of_safety_pct} decimals={1} suffix="%" tone={blended.margin_of_safety_flag ? "accent" : "default"} /></Panel></GlassCard>
+          <GlassCard><Panel pad={16}><MiniStat caption={blended.upside_pct_base >= 0 ? "Upside to base" : "Downside to base"} num={Math.abs(blended.upside_pct_base)} decimals={1} suffix="%" tone={blended.upside_pct_base >= 0 ? "up" : "down"} /></Panel></GlassCard>
+          <GlassCard><Panel pad={16}><MiniStat caption={blended.margin_of_safety_pct >= 0 ? "Discount to fair value" : "Premium to fair value"} num={Math.abs(blended.margin_of_safety_pct)} decimals={1} suffix="%" tone={blended.margin_of_safety_flag ? "accent" : "default"} /></Panel></GlassCard>
           <GlassCard><Panel pad={16}><MiniStat caption="Annualized vol" num={cone.annualized_volatility != null ? cone.annualized_volatility * 100 : null} decimals={1} suffix="%" /></Panel></GlassCard>
         </Grid>
       </StaggerChildren>

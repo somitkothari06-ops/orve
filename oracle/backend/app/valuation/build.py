@@ -96,7 +96,25 @@ def build_dcf_assumptions(
 
     # ── Net debt ─────────────────────────────────────────────────────────────
     total_debt = (stock.info.get("totalDebt") or 0) * fx
-    total_cash = (stock.info.get("totalCash") or 0) * fx
+    # info.totalCash is frequently None for Indian tickers even when debt is
+    # present; fall back to the balance-sheet cash line so cash-rich, debt-free
+    # names (INFY/TCS/most IT & FMCG) aren't systematically undervalued by the
+    # net-debt subtraction.
+    _cash_raw = stock.info.get("totalCash")
+    if not _cash_raw:
+        try:
+            bs = stock.balance_sheet
+            for _label in ("Cash And Cash Equivalents",
+                           "Cash Cash Equivalents And Short Term Investments",
+                           "Cash And Short Term Investments"):
+                if _label in bs.index:
+                    _s = bs.loc[_label].dropna()
+                    if len(_s):
+                        _cash_raw = float(_s.sort_index().iloc[-1])
+                        break
+        except (KeyError, TypeError, IndexError, AttributeError):
+            pass
+    total_cash = (_cash_raw or 0) * fx
     # Screener fallback for debt when yfinance info is empty
     if total_debt == 0 and screener_financials:
         borrowings = screener_financials.get("borrowings_cr")
