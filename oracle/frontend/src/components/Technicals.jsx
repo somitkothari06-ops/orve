@@ -646,7 +646,7 @@ export default function Technicals({ data }) {
               </span>
             </div>
             <svg width="100%" height={80} viewBox="0 0 900 80" style={{ display: "block" }}>
-              <rect x={0} y={0} width={900} height={16} fill="rgba(255,180,171,0.06)" rx={2} />
+              <rect x={0} y={0} width={900} height={16} fill="rgba(250,84,87,0.06)" rx={2} />
               <rect x={0} y={64} width={900} height={16} fill="rgba(71,226,102,0.06)" rx={2} />
               <line x1={0} y1={16} x2={900} y2={16} stroke="var(--down)" strokeWidth={0.5} strokeDasharray="3 2" opacity={0.35} />
               <line x1={0} y1={64} x2={900} y2={64} stroke="var(--up)" strokeWidth={0.5} strokeDasharray="3 2" opacity={0.35} />
@@ -730,7 +730,7 @@ export default function Technicals({ data }) {
                           return `${i === 0 ? "M" : "L"}${x},${y}`;
                         })
                         .join(" ");
-                      return <path d={path} fill="none" stroke="#ffb4ab" strokeWidth={1.2} strokeDasharray="3 2" />;
+                      return <path d={path} fill="none" stroke="#fa5457" strokeWidth={1.2} strokeDasharray="3 2" />;
                     })()}
                   </g>
                 );

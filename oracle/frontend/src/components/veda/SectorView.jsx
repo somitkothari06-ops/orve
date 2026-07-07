@@ -71,7 +71,7 @@ export default function SectorView({ runId, onSelectSector }) {
                     width: `${barPct}%`, height: "100%",
                     background: isPos
                       ? `linear-gradient(90deg, var(--up), rgba(71,226,102,0.3))`
-                      : `linear-gradient(90deg, var(--down), rgba(255,180,171,0.3))`,
+                      : `linear-gradient(90deg, var(--down), rgba(250,84,87,0.3))`,
                     borderRadius: 999, transition: "width 0.4s ease",
                   }} />
                 </div>
@@ -85,7 +85,7 @@ export default function SectorView({ runId, onSelectSector }) {
                 {gatePct != null && (
                   <div style={{
                     fontSize: 10, padding: "1px 6px", borderRadius: 4,
-                    background: gatePct >= 60 ? "rgba(71,226,102,0.12)" : gatePct >= 30 ? "rgba(229,192,123,0.12)" : "rgba(255,180,171,0.12)",
+                    background: gatePct >= 60 ? "rgba(71,226,102,0.12)" : gatePct >= 30 ? "rgba(229,192,123,0.12)" : "rgba(250,84,87,0.12)",
                     color: gatePct >= 60 ? "var(--up)" : gatePct >= 30 ? "var(--warn)" : "var(--down)",
                     fontWeight: 600, whiteSpace: "nowrap",
                   }}>

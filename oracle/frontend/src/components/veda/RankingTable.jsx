@@ -533,7 +533,7 @@ export default function RankingTable({ userId, runId: externalRunId, onSelectTic
                               const passed = c.result === "pass";
                               const na = c.result === "n_a";
                               const color = passed ? "var(--up)" : na ? "var(--ink-4)" : "var(--down)";
-                              const bg = passed ? "rgba(71,226,102,0.12)" : na ? "rgba(255,255,255,0.03)" : "rgba(255,180,171,0.12)";
+                              const bg = passed ? "rgba(71,226,102,0.12)" : na ? "rgba(255,255,255,0.03)" : "rgba(250,84,87,0.12)";
                               return (
                                 <span
                                   key={ci}

@@ -242,8 +242,8 @@ export default function Portfolio({ onNavigate }) {
                 {Object.entries(vedaIntel.verdict_mix).map(([v, n]) => n > 0 && (
                   <span key={v} style={{
                     fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 4,
-                    background: v === "BUY" ? "rgba(71,226,102,0.10)" : v === "WATCH" ? "rgba(229,192,123,0.10)" : "rgba(255,180,171,0.10)",
-                    border: `1px solid ${v === "BUY" ? "rgba(71,226,102,0.25)" : v === "WATCH" ? "rgba(229,192,123,0.25)" : "rgba(255,180,171,0.25)"}`,
+                    background: v === "BUY" ? "rgba(71,226,102,0.10)" : v === "WATCH" ? "rgba(229,192,123,0.10)" : "rgba(250,84,87,0.10)",
+                    border: `1px solid ${v === "BUY" ? "rgba(71,226,102,0.25)" : v === "WATCH" ? "rgba(229,192,123,0.25)" : "rgba(250,84,87,0.25)"}`,
                     color: v === "BUY" ? "var(--up)" : v === "WATCH" ? "var(--warn)" : "var(--down)",
                   }}>
                     {n} {v}
@@ -293,7 +293,7 @@ export default function Portfolio({ onNavigate }) {
                   <span style={{ fontSize: 10, color: "var(--ink-4)" }}>· {Math.round(w.orve_score)}</span>
                   <span style={{
                     fontSize: 9, padding: "1px 5px", borderRadius: 3, fontWeight: 600,
-                    background: w.verdict === "AVOID" ? "rgba(255,180,171,0.12)" : "rgba(229,192,123,0.12)",
+                    background: w.verdict === "AVOID" ? "rgba(250,84,87,0.12)" : "rgba(229,192,123,0.12)",
                     color: w.verdict === "AVOID" ? "var(--down)" : "var(--warn)",
                   }}>{w.verdict}</span>
                   <span style={{ fontSize: 10, color: "var(--ink-4)", marginLeft: "auto" }}>{w.weight_pct}%</span>

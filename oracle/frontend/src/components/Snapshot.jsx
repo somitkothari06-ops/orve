@@ -425,7 +425,7 @@ function SignalChip({ label, status, icon: _Icon }) {
     <motion.div className={`signal-chip ${cls}`}
       whileHover={{ scale: 1.02 }}
       style={{ background: isBull ? "var(--up-dim)" : isBear ? "var(--down-dim)" : "rgba(255,255,255,0.03)",
-        border: `1px solid ${isBull ? "rgba(71,226,102,0.2)" : isBear ? "rgba(255,180,171,0.2)" : "rgba(255,255,255,0.06)"}`,
+        border: `1px solid ${isBull ? "rgba(71,226,102,0.2)" : isBear ? "rgba(250,84,87,0.2)" : "rgba(255,255,255,0.06)"}`,
         color: isBull ? "var(--up)" : isBear ? "var(--down)" : "var(--ink-3)" }}>
       <motion.span
         animate={{ scale: [1, 1.3, 1] }}
@@ -695,7 +695,7 @@ export default function Snapshot({ data, onSeeDetails }) {
                 }}>
                   <span style={{
                     fontSize: 9, fontWeight: 600, padding: "1px 5px", borderRadius: 3,
-                    background: c.materiality === "high" ? "rgba(255,180,171,0.2)" : c.materiality === "medium" ? "rgba(229,192,123,0.2)" : "rgba(255,255,255,0.05)",
+                    background: c.materiality === "high" ? "rgba(250,84,87,0.2)" : c.materiality === "medium" ? "rgba(229,192,123,0.2)" : "rgba(255,255,255,0.05)",
                     color: c.materiality === "high" ? "var(--down)" : c.materiality === "medium" ? "var(--warn)" : "var(--ink-4)",
                     whiteSpace: "nowrap", flexShrink: 0,
                   }}>
