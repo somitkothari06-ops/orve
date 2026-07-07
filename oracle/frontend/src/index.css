@@ -37,9 +37,9 @@
   --up: #47e266;
   --up-dim: rgba(71, 226, 102, 0.08);
   --up-glow: rgba(71, 226, 102, 0.12);
-  --down: #ffb4ab;
-  --down-dim: rgba(255, 180, 171, 0.08);
-  --down-glow: rgba(255, 180, 171, 0.12);
+  --down: #fa5457;
+  --down-dim: rgba(250, 84, 87, 0.08);
+  --down-glow: rgba(250, 84, 87, 0.12);
   --flat: #636565;
   --green: var(--up);
   --red: var(--down);
