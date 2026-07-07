@@ -47,6 +47,29 @@
 4. **Learning layer** — inline "why this metric matters" tooltips. Retention.
 5. **Portfolio-level brain** — concentration/risk/aggregate thesis health, not just per-stock.
 
+## Second wave — habit & trust features (added 2026-07-06)
+
+Ranked by how hard they are for a competitor to copy:
+
+6. **"What changed overnight" morning brief** — every morning pre-open, one screen: "3 things
+   changed in your world — delivery spiked on X, your Y thesis weakened, Z crossed into your buy
+   range." Built almost for free off the nightly pipeline. This is the retention machine: it turns
+   ORVE from an occasional tool into a daily habit.
+7. **Promoter behavior tracker** — pledging, stake changes, bulk/insider deals; all published by
+   the exchanges, all ingestible by the pipeline. One of the strongest signals in Indian markets;
+   retail almost never tracks it systematically. Extends the existing bulk-deals ingestion.
+8. **"You vs. the model" scorecard** — closes the Journal loop: "You overrode the model 6 times
+   this year; it was right 4 of those, costing ~₹18K." Teaches discipline, deepens the trust moat,
+   and exists nowhere else. The single most differentiated idea in this list.
+9. **Results-day mode** — on earnings day for a held stock: pre-load what the model expects, then
+   grade the actuals against the thesis ("revenue beat your assumption, margin missed — thesis
+   weakened"). Turns results-day panic into a structured check; pairs with concall promise-tracking.
+10. **Crisis simulator** — replay the user's current portfolio through real history we now own
+    (COVID crash, 2022 rate-hike cycle) using the 2018+ price archive. Teaches risk viscerally.
+
+Priority pair if only two: **#6 (morning brief)** for retention + **#8 (you-vs-model)** for
+differentiation.
+
 ## What makes ORVE unbeatable
 
 Not feature count — the **engine being right and transparent.** Show the math, show the track
