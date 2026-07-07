@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -32,6 +33,43 @@ from app.data import store
 from app.data.ingest.bhavcopy import EodRow
 
 logger = logging.getLogger(__name__)
+
+# Per-symbol wall-clock cap. yfinance has no hard timeout, so a single slow
+# symbol can freeze the whole seed. We interrupt it with SIGALRM and move on.
+_SYMBOL_TIMEOUT_S = 40
+
+
+class _SeedTimeout(Exception):
+    pass
+
+
+def _on_alarm(signum, frame):  # pragma: no cover — signal path
+    raise _SeedTimeout()
+
+
+def _fetch_with_timeout(fetch_history, ticker: str, seconds: int):
+    """Run fetch_history(ticker) but abort after `seconds` via SIGALRM (main
+    thread, Unix). Falls back to a plain call where SIGALRM isn't available."""
+    if not hasattr(signal, "SIGALRM"):
+        return fetch_history(ticker)
+    old = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.alarm(seconds)
+    try:
+        return fetch_history(ticker)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def _log_skip(conn, symbol: str) -> None:
+    """Record a symbol we gave up on (timeout) so resumed runs skip it instead
+    of hanging on it again."""
+    conn.execute(
+        "INSERT OR REPLACE INTO ingest_log (job, target_date, status, rows, error, ran_at) "
+        "VALUES ('yf_seed', ?, 'SKIPPED', 0, 'timeout', ?)",
+        (symbol, datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
 
 # yfinance logs its own 404/"possibly delisted" noise at ERROR before raising —
 # we already handle those per-symbol, so keep them out of the seed log.
@@ -149,18 +187,29 @@ def _known_symbols(conn, active_window_days: int = _ACTIVE_WINDOW_DAYS,
     if skip_seeded:
         seeded = {r[0] for r in conn.execute(
             "SELECT DISTINCT symbol FROM eod_prices WHERE source='YFINANCE'")}
-        targets = [(s, i) for s, i in targets if s not in seeded]
+        skipped = {r[0] for r in conn.execute(
+            "SELECT DISTINCT target_date FROM ingest_log WHERE job='yf_seed' AND status='SKIPPED'")}
+        exclude = seeded | skipped
+        targets = [(s, i) for s, i in targets if s not in exclude]
     return targets
 
 
 def seed_symbol(symbol: str, isin: str, conn, *, fetch_history=None) -> tuple[int, int]:
     """Seed one symbol's deep history. Returns (rows_filled, splits_found).
     Uses INSERT OR IGNORE so official rows are never overwritten."""
+    use_timeout = fetch_history is None
     if fetch_history is None:
         from app.data import fetch
         fetch_history = lambda t: fetch.price_history(t, "max", use_session=True, auto_adjust=False)  # noqa: E731
     try:
-        df = fetch_history(f"{symbol}.NS")
+        if use_timeout:
+            df = _fetch_with_timeout(fetch_history, f"{symbol}.NS", _SYMBOL_TIMEOUT_S)
+        else:
+            df = fetch_history(f"{symbol}.NS")
+    except _SeedTimeout:
+        logger.warning("yf seed TIMEOUT for %s (>%ss) — skipping (won't retry)", symbol, _SYMBOL_TIMEOUT_S)
+        _log_skip(conn, symbol)
+        return (0, 0)
     except Exception as exc:  # noqa: BLE001 — best-effort per symbol
         logger.warning("yf seed fetch failed for %s: %s", symbol, exc)
         return (0, 0)

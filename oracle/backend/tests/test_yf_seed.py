@@ -131,3 +131,19 @@ def test_seed_is_resumable_skips_already_seeded():
     remaining = {s for s, _ in yf_seed._known_symbols(conn, skip_seeded=True)}
     assert full == {"AAA", "BBB"}
     assert remaining == {"BBB"}  # AAA already seeded -> skipped on resume
+
+
+def test_timeout_skips_symbol_and_logs_it(monkeypatch):
+    import app.data.ingest.yf_seed as ys
+    conn = _conn()
+    conn.execute("INSERT INTO eod_prices VALUES ('INE_H','2026-07-01','HANG','EQ',1,1,1,1,1,1,0,NULL,NULL,'NSE','now')")
+    conn.commit()
+    # Force the timeout path deterministically.
+    monkeypatch.setattr(ys, "_fetch_with_timeout",
+                        lambda fn, t, s: (_ for _ in ()).throw(ys._SeedTimeout()))
+    r, s = ys.seed_symbol("HANG", "INE_H", conn, fetch_history=None)
+    assert (r, s) == (0, 0)
+    # logged as skipped, and excluded from the resumable target list
+    row = conn.execute("SELECT status FROM ingest_log WHERE job='yf_seed' AND target_date='HANG'").fetchone()
+    assert row[0] == "SKIPPED"
+    assert "HANG" not in {sym for sym, _ in ys._known_symbols(conn, skip_seeded=True)}
