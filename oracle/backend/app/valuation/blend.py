@@ -21,6 +21,14 @@ class BlendWeights:
         return BlendWeights(self.dcf_weight / total, self.multiples_weight / total)
 
 
+# A DCF per-share value this far out of line with the multiples value is almost
+# never a real disagreement — it's a scale/currency/FCF error (e.g. ADR-currency
+# confusion dividing cash flows by the FX rate, which made Infosys' DCF ~₹16
+# instead of ~₹1,300). We refuse to let such a DCF drag the blended fair value.
+_DCF_SANITY_LOW = 0.25   # DCF below 25% of the multiples value = implausible
+_DCF_SANITY_HIGH = 4.0   # DCF above 4x the multiples value = implausible
+
+
 @dataclass
 class BlendedValue:
     bear: float | None
@@ -30,6 +38,8 @@ class BlendedValue:
     upside_pct_base: float | None
     margin_of_safety_pct: float | None
     margin_of_safety_flag: bool
+    dcf_excluded: bool = False          # DCF dropped from the blend as implausible
+    dcf_excluded_reason: str | None = None
 
 
 def _blend_one(dcf_value: float, multiples_value: float | None, weights: BlendWeights) -> float:
@@ -37,6 +47,18 @@ def _blend_one(dcf_value: float, multiples_value: float | None, weights: BlendWe
         return dcf_value
     w = weights.normalized()
     return dcf_value * w.dcf_weight + multiples_value * w.multiples_weight
+
+
+def _dcf_is_implausible(dcf_scenarios: DCFScenarios, mv: float | None) -> bool:
+    """True when the DCF base value is wildly out of line with the multiples
+    value — the signature of a scale/currency error, not a genuine view."""
+    if mv is None or mv <= 0:
+        return False
+    dcf_base = dcf_scenarios.base.intrinsic_value_per_share
+    if dcf_base is None or dcf_base <= 0:
+        return True
+    ratio = dcf_base / mv
+    return ratio < _DCF_SANITY_LOW or ratio > _DCF_SANITY_HIGH
 
 
 def blend_valuation(
@@ -57,8 +79,18 @@ def blend_valuation(
             margin_of_safety_flag=False,
         )
 
-    if dcf_scenarios is None:
-        # DCF unavailable but multiples available — use multiples only
+    dcf_excluded = False
+    dcf_excluded_reason = None
+    if dcf_scenarios is not None and _dcf_is_implausible(dcf_scenarios, mv):
+        dcf_excluded = True
+        dcf_excluded_reason = (
+            "DCF excluded from the blend — its per-share value is implausibly far "
+            "from the multiples-based value, which usually signals a cash-flow or "
+            "currency data error rather than a real view. Valued on multiples alone."
+        )
+
+    if dcf_scenarios is None or dcf_excluded:
+        # DCF unavailable or excluded — use multiples only
         bear, base, bull = mv, mv, mv
     else:
         bear = _blend_one(dcf_scenarios.bear.intrinsic_value_per_share, mv, weights)
@@ -76,4 +108,6 @@ def blend_valuation(
         upside_pct_base=upside_pct_base,
         margin_of_safety_pct=margin_of_safety_pct,
         margin_of_safety_flag=(margin_of_safety_pct or 0) >= MARGIN_OF_SAFETY_THRESHOLD * 100,
+        dcf_excluded=dcf_excluded,
+        dcf_excluded_reason=dcf_excluded_reason,
     )

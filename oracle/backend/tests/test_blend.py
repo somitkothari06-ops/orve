@@ -61,3 +61,45 @@ def test_upside_sign_matches_price_vs_value():
     rich = blend_valuation(scen, _multiples(1000.0), BlendWeights(0, 1), current_price=1500.0)
     assert cheap.upside_pct_base > 0
     assert rich.upside_pct_base < 0
+
+
+# ── DCF sanity guard (currency/scale-error protection) ────────────────────────
+
+from types import SimpleNamespace
+
+
+def _fake_scenarios(base, bear=None, bull=None):
+    """Duck-typed DCFScenarios with a chosen per-share base value."""
+    mk = lambda v: SimpleNamespace(intrinsic_value_per_share=v)
+    return SimpleNamespace(base=mk(base), bear=mk(bear if bear is not None else base * 0.9),
+                           bull=mk(bull if bull is not None else base * 1.1))
+
+
+def test_implausibly_low_dcf_is_excluded_from_blend():
+    # The Infosys case: DCF ₹16 vs multiples ₹1490 (ratio ~0.01) -> drop the DCF.
+    scen = _fake_scenarios(16.0)
+    r = blend_valuation(scen, _multiples(1490.0), BlendWeights(0.6, 0.4), current_price=1042.0)
+    assert r.dcf_excluded is True
+    assert r.base == 1490.0  # valued on multiples alone, not dragged to ~600
+    assert r.dcf_excluded_reason and "currency" in r.dcf_excluded_reason.lower()
+
+
+def test_implausibly_high_dcf_is_excluded():
+    scen = _fake_scenarios(6000.0)  # 6x the multiples value
+    r = blend_valuation(scen, _multiples(1000.0), BlendWeights(0.6, 0.4), current_price=1000.0)
+    assert r.dcf_excluded is True and r.base == 1000.0
+
+
+def test_reasonable_dcf_disagreement_is_kept():
+    # DCF ₹1200 vs multiples ₹1490 (ratio 0.8) is a real, allowed disagreement.
+    scen = _fake_scenarios(1200.0)
+    r = blend_valuation(scen, _multiples(1490.0), BlendWeights(0.6, 0.4), current_price=1042.0)
+    assert r.dcf_excluded is False
+    assert abs(r.base - (0.6 * 1200.0 + 0.4 * 1490.0)) < 0.01
+
+
+def test_no_multiples_cannot_trigger_exclusion():
+    # With no multiples value there's nothing to sanity-check against — keep DCF.
+    scen = _fake_scenarios(16.0)
+    r = blend_valuation(scen, _multiples(None), BlendWeights(0.6, 0.4), current_price=1042.0)
+    assert r.dcf_excluded is False and r.base == 16.0
