@@ -592,9 +592,18 @@ def _financial_health_check(analysis: dict, fin: dict | None) -> dict:
 
 # ─── Red / Green flags ───────────────────────────────────────────────────────
 
-def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[list[str], list[str]]:
+def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[list[str], list[str], list[str]]:
+    """Returns (red, green, critical). `critical` is the subset of red flags
+    that veto BUY/WATCH outright — marked HERE at creation so the veto can
+    never silently break if a flag's wording changes."""
     red = []
     green = []
+    critical = []
+
+    def _red(msg: str, *, is_critical: bool = False) -> None:
+        red.append(msg)
+        if is_critical:
+            critical.append(msg)
 
     fund = analysis.get("fundamentals") or {}
     blended = analysis.get("blended") or {}
@@ -604,17 +613,17 @@ def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[lis
     if mos is not None and mos >= 40:
         green.append(f"Strong margin of safety ({mos:.0f}%) — large cushion against downside")
     if upside is not None and upside < -20:
-        red.append(f"Stock appears {abs(upside):.0f}% overvalued — risk of price correction")
+        _red(f"Stock appears {abs(upside):.0f}% overvalued — risk of price correction")
 
     de = _safe(fund.get("debt_to_equity"))
     de_norm = (de / 100 if de is not None and de > 5 else de) if de is not None else None
     if de_norm is not None and de_norm > 2.0 and not analysis.get("is_financial_institution"):
-        red.append(f"Dangerously high leverage (D/E {de_norm:.1f}×) — debt servicing risk")
+        _red(f"Dangerously high leverage (D/E {de_norm:.1f}×) — debt servicing risk", is_critical=True)
 
     fr = analysis.get("_screener_fundamentals_raw") or {}
     pledged = _safe(fr.get("pledged_pct"))
     if pledged is not None and pledged > 15:
-        red.append(f"{pledged:.0f}% of promoter shares pledged — governance / distress risk")
+        _red(f"{pledged:.0f}% of promoter shares pledged — governance / distress risk")
 
     if fin:
         cfo_s = fin.get("cfo_series") or []
@@ -623,14 +632,14 @@ def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[lis
         p0 = _safe(profit_s[0]) if profit_s else None
 
         if c0 is not None and c0 < 0:
-            red.append("Negative operating cash flow — company burning cash")
+            _red("Negative operating cash flow — company burning cash", is_critical=True)
         if p0 is not None and p0 < 0:
-            red.append("Loss-making company — no earnings base for valuation")
+            _red("Loss-making company — no earnings base for valuation", is_critical=True)
 
         # 3-year profit trend
         profits = [_safe(x) for x in profit_s[:3] if _safe(x) is not None]
         if len(profits) == 3 and profits[0] < profits[1] < profits[2]:
-            red.append("Profits declining for 3 consecutive years — deteriorating fundamentals")
+            _red("Profits declining for 3 consecutive years — deteriorating fundamentals", is_critical=True)
 
         earn_cagr = _cagr(profit_s)
         if earn_cagr is not None and earn_cagr >= 20:
@@ -645,18 +654,26 @@ def _extract_flags(analysis: dict, fin: dict | None, pillars: dict) -> tuple[lis
     if roe_pct is not None and roe_pct >= 20:
         green.append(f"ROE {roe_pct:.0f}% — excellent returns for shareholders")
 
-    return red, green
+    return red, green, critical
 
 
 # ─── Verdict ─────────────────────────────────────────────────────────────────
 
-def _verdict(score: float, red_flags: list[str]) -> str:
-    critical = any("burning cash" in f or "Loss-making" in f or "declining for 3" in f
-                   or "Dangerously" in f for f in red_flags)
-    if critical:
+def _verdict(score: float, critical_flags: list[str], confidence_level: str | None = None) -> str:
+    """BUY / WATCH / AVOID.
+
+    Two hard rules on top of the score thresholds:
+    1. Any critical flag (cash burn, loss-making, 3yr profit decline, dangerous
+       leverage) vetoes to AVOID regardless of score — structured flags from
+       _extract_flags, not string matching.
+    2. Confidence gates conviction: with <50% of tracked inputs available
+       (level "low"), a would-be BUY is capped at WATCH. We never make our
+       highest-conviction call on thin data — the whole point of the product.
+    """
+    if critical_flags:
         return "AVOID"
     if score >= 70:
-        return "BUY"
+        return "WATCH" if confidence_level == "low" else "BUY"
     if score >= 50:
         return "WATCH"
     return "AVOID"
@@ -1057,9 +1074,12 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
     )
 
     health = _financial_health_check(analysis, fin)
-    red_flags, green_flags = _extract_flags(analysis, fin, {})
-    verdict = _verdict(orve_score, red_flags)
+    red_flags, green_flags, critical_flags = _extract_flags(analysis, fin, {})
     data_confidence = _data_confidence(analysis, fin)
+    confidence_level = data_confidence.get("level") if data_confidence else None
+    verdict = _verdict(orve_score, critical_flags, confidence_level)
+    # Surface WHY a high score didn't earn a BUY, so the UI can explain it.
+    verdict_capped = (orve_score >= 70 and not critical_flags and verdict == "WATCH")
     thesis = _thesis_and_triggers(analysis, fin, {
         "value":   {"score": v_score, "signals": v_signals},
         "quality": {"score": q_score, "signals": q_signals},
@@ -1071,6 +1091,10 @@ def compute_orve_score(analysis: dict, screener_result=None) -> dict:
     return {
         "orve_score": orve_score,
         "verdict": verdict,
+        # True when the score cleared the BUY bar but data confidence was too
+        # low to make our highest-conviction call ("would be BUY, but we don't
+        # have enough data to say so"). Additive field — UI can explain the cap.
+        "verdict_capped_by_confidence": verdict_capped,
         "pillars": {
             "value":   {"score": v_score, "label": "Value",   "weight": 25, "signals": v_signals},
             "quality": {"score": q_score, "label": "Quality", "weight": 22, "signals": q_signals},
