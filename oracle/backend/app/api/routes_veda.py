@@ -632,8 +632,8 @@ def list_crises():
 
 @router.get("/crisis/{crisis_key}")
 def simulate_crisis_endpoint(crisis_key: str, user_id: str = Query(default=DEFAULT_USER_ID)):
-    """Replay this user's current portfolio through a historical crisis."""
-    from app.intelligence.crisis import simulate_for
+    """Replay this user's veda portfolio through a historical crisis."""
+    from app.intelligence.crisis import simulate_for, CrisisResult
     session = get_session()
     try:
         holdings = [{"ticker": h.ticker, "shares": h.shares}
@@ -641,7 +641,20 @@ def simulate_crisis_endpoint(crisis_key: str, user_id: str = Query(default=DEFAU
     finally:
         session.close()
     if not holdings:
-        from app.intelligence.crisis import CrisisResult
+        return CrisisResult(False, headline="No holdings to simulate",
+                            detail="Add holdings to your portfolio to run the crisis simulator.").to_dict()
+    return simulate_for(holdings, crisis_key).to_dict()
+
+
+@router.post("/crisis/{crisis_key}")
+def simulate_crisis_with_holdings(crisis_key: str, body: dict):
+    """Replay an explicit set of holdings (from the local portfolio) through a
+    historical crisis. body: {holdings: [{ticker, shares}]}."""
+    from app.intelligence.crisis import simulate_for, CrisisResult
+    raw = (body or {}).get("holdings") or []
+    holdings = [{"ticker": (h.get("ticker") or "").upper(), "shares": h.get("shares") or 0}
+                for h in raw if h.get("ticker")]
+    if not holdings:
         return CrisisResult(False, headline="No holdings to simulate",
                             detail="Add holdings to your portfolio to run the crisis simulator.").to_dict()
     return simulate_for(holdings, crisis_key).to_dict()

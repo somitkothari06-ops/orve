@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Gauge, BarChart3, Scale, LineChart, Layers,
-  Search, Globe, Star, Brain, BookOpen,
+  Search, Globe, Star, Brain, BookOpen, Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen, getDataStatus, getUserId } from "./api";
@@ -24,6 +24,7 @@ import PriceAlerts, { AlertToast, AlertBell } from "./components/PriceAlerts";
 import Intelligence from "./components/Intelligence";
 import TrackRecord from "./components/TrackRecord";
 import Journal, { LogModal } from "./components/Journal";
+import TopPicks from "./components/TopPicks";
 import { PageTransition, StaggerSet, Float, EASE, SPRING } from "./design-system";
 import SectionTabs from "./components/ui/SectionTabs";
 
@@ -40,6 +41,7 @@ const NAV = [
   { key: "Trends",       label: "Trends",       icon: LineChart },
   { key: "Workbench",    label: "Workbench",    icon: Scale },
   { key: "Context",      label: "Context",      icon: Globe },
+  { key: "TopPicks",     label: "Top Picks",    icon: Sparkles },
   { key: "MyStocks",     label: "My Stocks",    icon: Star },
   { key: "Journal",      label: "Journal",      icon: BookOpen },
   { key: "VEDA",         label: "VEDA",         icon: Layers },
@@ -740,6 +742,13 @@ export default function TerminalView() {
           {active === "VEDA" && !loading && (
             <PageTransition key="VEDA" mode="stack">
               <VEDA onSelectTicker={t => { setTicker(t); loadTicker(t); setActive("Snapshot"); }} />
+            </PageTransition>
+          )}
+          {active === "TopPicks" && !loading && (
+            <PageTransition key="TopPicks" mode="stack">
+              <div style={{ padding: "0 0 120px" }}>
+                <TopPicks onSelectTicker={t => { setTicker(t); loadTicker(t); setActive("Snapshot"); }} />
+              </div>
             </PageTransition>
           )}
           {active === "MyStocks" && (

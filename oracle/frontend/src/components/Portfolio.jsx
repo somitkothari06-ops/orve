@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
-import { Plus, Trash2, RefreshCw, IndianRupee } from "lucide-react";
+import { Plus, Trash2, RefreshCw, IndianRupee, ShieldAlert } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
+import { listCrises, simulateCrisis } from "../api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 const LS_KEY = "orve_portfolio";
@@ -121,6 +122,87 @@ function AddHoldingForm({ onAdd }) {
 }
 
 // ── Main Portfolio component ────────────────────────────────────────────────
+function CrisisSimulator({ holdings }) {
+  const [crises, setCrises] = useState([]);
+  const [active, setActive] = useState(null);
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => { listCrises().then(setCrises).catch(() => {}); }, []);
+
+  async function run(key) {
+    setActive(key); setLoading(true); setResult(null);
+    try {
+      setResult(await simulateCrisis(key, holdings.map(h => ({ ticker: h.ticker, shares: h.shares }))));
+    } catch { setResult({ available: false, headline: "Couldn't run the simulation" }); }
+    finally { setLoading(false); }
+  }
+
+  if (crises.length === 0) return null;
+  const dd = result?.max_drawdown_pct;
+
+  return (
+    <div className="glass-panel" style={{ padding: 16, border: "1px solid var(--line)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+        <ShieldAlert size={16} style={{ color: "var(--amber, #e8a13a)" }} />
+        <div className="serif" style={{ fontSize: 15, fontWeight: 600, color: "var(--ink)" }}>Crisis simulator</div>
+      </div>
+      <p style={{ fontSize: 11.5, color: "var(--ink-3)", margin: "0 0 12px", lineHeight: 1.5 }}>
+        Replay your current holdings through a real historical crash. Historical arithmetic on prices we
+        archive — not a forecast.
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: result ? 14 : 0 }}>
+        {crises.map(c => (
+          <button key={c.key} onClick={() => run(c.key)}
+            style={{
+              fontSize: 11.5, padding: "6px 12px", borderRadius: 8, cursor: "pointer",
+              border: "1px solid", borderColor: active === c.key ? "var(--amber, #e8a13a)" : "var(--line-strong)",
+              background: active === c.key ? "var(--panel-2)" : "var(--card-bg)", color: "var(--ink)",
+            }}>{c.name}</button>
+        ))}
+      </div>
+
+      {loading && <div className="eyebrow" style={{ color: "var(--ink-4)" }}>Running…</div>}
+      {result && !loading && (
+        result.available ? (
+          <div>
+            <div style={{ display: "flex", gap: 24, flexWrap: "wrap", marginBottom: 8 }}>
+              <div>
+                <div className="mono" style={{ fontSize: 22, fontWeight: 600, color: "var(--down)" }}>
+                  {dd != null ? `${dd.toFixed(0)}%` : "—"}
+                </div>
+                <div className="eyebrow">worst drawdown</div>
+              </div>
+              <div>
+                <div className="mono" style={{ fontSize: 22, fontWeight: 600, color: result.recovered ? "var(--up)" : "var(--ink)" }}>
+                  {result.recovered ? "Recovered" : "No recovery"}
+                </div>
+                <div className="eyebrow">{result.recovered ? `by ${result.recovery_date}` : "in the window"}</div>
+              </div>
+              {result.worst_holding && (
+                <div>
+                  <div className="mono" style={{ fontSize: 18, fontWeight: 600, color: "var(--ink)" }}>
+                    {result.worst_holding.replace(/\.(NS|BO)$/, "")}
+                  </div>
+                  <div className="eyebrow">hardest hit</div>
+                </div>
+              )}
+            </div>
+            <p style={{ fontSize: 11.5, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>{result.detail}</p>
+            {result.excluded?.length > 0 && (
+              <p style={{ fontSize: 10.5, color: "var(--ink-4)", margin: "6px 0 0" }}>
+                No archive data for: {result.excluded.map(t => t.replace(/\.(NS|BO)$/, "")).join(", ")}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p style={{ fontSize: 12, color: "var(--ink-4)", margin: 0 }}>{result.headline}. {result.detail || ""}</p>
+        )
+      )}
+    </div>
+  );
+}
+
 export default function Portfolio({ onNavigate }) {
   const [holdings, setHoldings] = useState(getPortfolio);
   const [quotes, setQuotes] = useState({});
@@ -389,6 +471,9 @@ export default function Portfolio({ onNavigate }) {
           </tbody>
         </table>
       </div>
+
+      {/* Crisis simulator */}
+      <CrisisSimulator holdings={holdings} />
 
       {/* Add form */}
       <AddHoldingForm onAdd={addHolding} />

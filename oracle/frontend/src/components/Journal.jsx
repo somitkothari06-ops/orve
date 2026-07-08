@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { BookOpen, Trash2, AlertTriangle, X, TrendingUp } from "lucide-react";
-import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed, getAntiPortfolio, getAssumptionOutcomes } from "../api";
+import { getJournal, createJournalEntry, deleteJournalEntry, markJournalReviewed, getAntiPortfolio, getAssumptionOutcomes, getScorecard } from "../api";
 import { fmtNum } from "../format";
 
 const ACTION_COLOR = { BUY: "var(--up)", SELL: "var(--down)", WATCH: "var(--ink-3)" };
@@ -446,6 +446,44 @@ function AssumptionHonesty() {
 }
 
 // ---------- Main Journal Page ----------
+function ScorecardPanel() {
+  const [sc, setSc] = useState(null);
+  useEffect(() => { getScorecard().then(setSc).catch(() => {}); }, []);
+  if (!sc || sc.overrides === 0) return null;  // only show once there's something graded
+
+  const net = sc.net_override_rupees || 0;
+  const netColor = net > 0 ? "var(--up)" : net < 0 ? "var(--down)" : "var(--ink-4)";
+  return (
+    <div className="glass-panel" style={{ padding: 16, marginBottom: 20, border: "1px solid var(--line)" }}>
+      <div className="eyebrow" style={{ marginBottom: 6 }}>You vs. the model</div>
+      <div className="serif" style={{ fontSize: 15, fontWeight: 600, color: "var(--ink)", marginBottom: 6 }}>
+        {sc.headline}
+      </div>
+      <div style={{ display: "flex", gap: 20, flexWrap: "wrap", marginBottom: 8 }}>
+        <div>
+          <div className="mono" style={{ fontSize: 18, fontWeight: 600, color: "var(--ink)" }}>{sc.overrides}</div>
+          <div className="eyebrow">overrides</div>
+        </div>
+        <div>
+          <div className="mono" style={{ fontSize: 18, fontWeight: 600, color: "var(--up)" }}>{sc.overrides_user_right}</div>
+          <div className="eyebrow">you were right</div>
+        </div>
+        <div>
+          <div className="mono" style={{ fontSize: 18, fontWeight: 600, color: "var(--down)" }}>{sc.overrides_model_right}</div>
+          <div className="eyebrow">model was right</div>
+        </div>
+        <div>
+          <div className="mono" style={{ fontSize: 18, fontWeight: 600, color: netColor }}>
+            {net >= 0 ? "+" : "−"}₹{Math.abs(net).toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+          </div>
+          <div className="eyebrow">net vs following model</div>
+        </div>
+      </div>
+      <p style={{ fontSize: 11.5, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>{sc.detail}</p>
+    </div>
+  );
+}
+
 export default function Journal({ onSelectTicker }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -497,6 +535,8 @@ export default function Journal({ onSelectTicker }) {
           </div>
         </div>
       </div>
+
+      <ScorecardPanel />
 
       {/* Filter */}
       {entries.length > 0 && (

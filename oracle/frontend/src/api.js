@@ -347,6 +347,31 @@ export async function getMarketRegime() {
     return data;
 }
 
+// ─── ORVE Engine ───────────────────────────────────────────────────────────
+// Top Picks (discovery): ranked pick cards; alive from score snapshots today.
+export async function getTopPicks(limit = 20) {
+    const { data } = await client.get("/veda/top-picks", { params: { limit } });
+    return data;
+}
+
+// Crisis simulator: replay the user's portfolio through a historical crash.
+export async function listCrises() {
+    const { data } = await client.get("/veda/crisis");
+    return data.crises;
+}
+export async function simulateCrisis(crisisKey, holdings) {
+    // Pass local-portfolio holdings [{ticker, shares}] explicitly so the sim
+    // uses what the user actually holds (My Stocks > Portfolio is localStorage).
+    const { data } = await client.post(`/veda/crisis/${crisisKey}`, { holdings });
+    return data;
+}
+
+// You-vs-the-model scorecard: grade the user's overrides in hindsight.
+export async function getScorecard() {
+    const { data } = await client.get("/journal/scorecard", { params: { user_id: getUserId() } });
+    return data;
+}
+
 // Assumption Outcomes
 export async function getAssumptionOutcomes() {
     const { data } = await client.get("/journal/assumption-outcomes");
