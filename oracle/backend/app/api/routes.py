@@ -1256,6 +1256,18 @@ def list_journal(user_id: str = Query(default=DEFAULT_USER_ID)):
         session.close()
 
 
+@router.get("/morning-brief")
+def morning_brief(user_id: str = Query(default=DEFAULT_USER_ID), max_items: int = Query(5, ge=1, le=10)):
+    """What changed overnight in this user's tracked stocks."""
+    from app.intelligence.morning_brief import brief_for
+    try:
+        return brief_for(user_id, max_items=max_items).to_dict()
+    except Exception as _e:
+        logger.warning("Morning brief failed: %s", _e)
+        from app.intelligence.morning_brief import MorningBrief
+        return MorningBrief(headline="Nothing to report yet").to_dict()
+
+
 @router.get("/journal/scorecard")
 def journal_scorecard(user_id: str = Query(default=DEFAULT_USER_ID)):
     """You-vs-the-model: grade this user's overrides of the model in hindsight."""

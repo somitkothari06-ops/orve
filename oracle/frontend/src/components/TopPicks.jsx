@@ -3,6 +3,7 @@ import { Sparkles, RefreshCw, TrendingUp, Target, Clock, AlertCircle } from "luc
 import { motion } from "./motion";
 import { getTopPicks } from "../api";
 import { fmtNum, fmtPct } from "../format";
+import MorningBrief from "./MorningBrief";
 
 const VERDICT_COLOR = {
   BUY: "var(--up)", WATCH: "var(--amber, #e8a13a)", AVOID: "var(--down)",
@@ -146,6 +147,7 @@ export default function TopPicks({ onSelectTicker }) {
 
   return (
     <div style={{ padding: "8px 4px 40px" }}>
+      <MorningBrief onSelectTicker={onSelectTicker} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Sparkles size={18} style={{ color: "var(--accent, var(--up))" }} />

@@ -372,6 +372,12 @@ export async function getScorecard() {
     return data;
 }
 
+// Morning brief: what changed overnight across the user's tracked stocks.
+export async function getMorningBrief(maxItems = 5) {
+    const { data } = await client.get("/morning-brief", { params: { user_id: getUserId(), max_items: maxItems } });
+    return data;
+}
+
 // Assumption Outcomes
 export async function getAssumptionOutcomes() {
     const { data } = await client.get("/journal/assumption-outcomes");

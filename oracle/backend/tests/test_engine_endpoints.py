@@ -55,6 +55,14 @@ def test_crisis_list_and_empty_portfolio():
     assert r.json()["available"] is False
 
 
+def test_morning_brief_endpoint():
+    client = _client()
+    # A user with nothing tracked -> a well-formed, empty brief (not an error).
+    body = client.get("/api/morning-brief", params={"user_id": "brief-empty-user"}).json()
+    assert body["count"] == 0
+    assert "headline" in body and isinstance(body["items"], list)
+
+
 def test_scorecard_endpoint_shape():
     client = _client()
     uid = "scorecard-user"
