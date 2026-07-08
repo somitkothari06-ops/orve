@@ -244,12 +244,12 @@ def test_portfolio_holding_create_and_update():
     now = datetime.now(timezone.utc)
     session = get_session()
     try:
-        h = VedaPortfolioHolding(ticker="HOLD.NS", shares=100, avg_cost_per_share=500.0,
-                                 added_at=now, updated_at=now)
+        h = VedaPortfolioHolding(user_id="default", ticker="HOLD.NS", shares=100,
+                                 avg_cost_per_share=500.0, added_at=now, updated_at=now)
         session.add(h)
         session.commit()
 
-        found = session.get(VedaPortfolioHolding, "HOLD.NS")
+        found = session.get(VedaPortfolioHolding, ("default", "HOLD.NS"))
         assert found is not None
         assert found.shares == 100
         assert found.avg_cost_per_share == 500.0
@@ -257,7 +257,7 @@ def test_portfolio_holding_create_and_update():
         found.shares = 150
         session.commit()
 
-        updated = session.get(VedaPortfolioHolding, "HOLD.NS")
+        updated = session.get(VedaPortfolioHolding, ("default", "HOLD.NS"))
         assert updated.shares == 150
     finally:
         session.query(VedaPortfolioHolding).filter_by(ticker="HOLD.NS").delete()

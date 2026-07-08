@@ -306,6 +306,7 @@ class PriceAlert(Base):
     __tablename__ = "price_alert"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, default="default", index=True)
     ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
     target_price: Mapped[float] = mapped_column(Float, nullable=False)
     direction: Mapped[str] = mapped_column(String, nullable=False)  # "above" | "below"
@@ -323,9 +324,12 @@ class VedaPortfolioHolding(Base):
     and how the portfolio's stocks rank."""
 
     __tablename__ = "veda_portfolio_holding"
-    __table_args__ = (UniqueConstraint("ticker", name="uq_veda_holding_ticker"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "ticker", name="pk_veda_holding_user_ticker"),
+    )
 
-    ticker: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, default="default")
+    ticker: Mapped[str] = mapped_column(String, nullable=False)
     shares: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     avg_cost_per_share: Mapped[float] = mapped_column(Float, nullable=True)
     notes: Mapped[str] = mapped_column(Text, nullable=True)
@@ -404,6 +408,7 @@ class DecisionLog(Base):
     __tablename__ = "decision_log"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, default="default", index=True)
     ticker: Mapped[str] = mapped_column(String, nullable=False, index=True)
     company_name: Mapped[str] = mapped_column(String, nullable=True)
 

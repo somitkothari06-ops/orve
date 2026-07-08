@@ -39,6 +39,23 @@ client.interceptors.response.use(
         return Promise.reject(err);
     }
 );
+// Per-user id (BUG-030): a UUID minted once per browser and stored in
+// localStorage, sent on every per-user request (alerts, portfolio, journal) so
+// one user never sees another's data. Mirrors getUserId() in VEDA.jsx — same key.
+const USER_ID_KEY = "orve_user_id";
+export function getUserId() {
+    try {
+        let id = localStorage.getItem(USER_ID_KEY);
+        if (!id) {
+            id = (crypto.randomUUID && crypto.randomUUID()) || `u_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            localStorage.setItem(USER_ID_KEY, id);
+        }
+        return id;
+    } catch {
+        return "default";
+    }
+}
+
 export async function searchTickers(query) {
     const { data } = await client.get("/search", { params: { q: query } });
     return data.results;
@@ -165,17 +182,17 @@ export async function vedaAddCatalyst(ticker, eventType, headline, description, 
     return data;
 }
 export async function vedaGetPortfolio(runId) {
-    const { data } = await client.get("/veda/portfolio", { params: { run_id: runId } });
+    const { data } = await client.get("/veda/portfolio", { params: { run_id: runId, user_id: getUserId() } });
     return data;
 }
 export async function vedaAddHolding(ticker, shares, avgCost, notes) {
     const { data } = await client.post("/veda/portfolio/holdings", null, {
-        params: { ticker, shares, avg_cost_per_share: avgCost, notes }
+        params: { ticker, shares, avg_cost_per_share: avgCost, notes, user_id: getUserId() }
     });
     return data;
 }
 export async function vedaRemoveHolding(ticker) {
-    const { data } = await client.delete(`/veda/portfolio/holdings/${ticker}`);
+    const { data } = await client.delete(`/veda/portfolio/holdings/${ticker}`, { params: { user_id: getUserId() } });
     return data;
 }
 
@@ -296,19 +313,19 @@ export const DEFAULT_WEIGHTS = {
 
 // Decision Journal
 export async function getJournal() {
-    const { data } = await client.get("/journal");
+    const { data } = await client.get("/journal", { params: { user_id: getUserId() } });
     return data;
 }
 export async function createJournalEntry(entry) {
-    const { data } = await client.post("/journal", entry);
+    const { data } = await client.post("/journal", { ...entry, user_id: getUserId() });
     return data;
 }
 export async function deleteJournalEntry(id) {
-    const { data } = await client.delete(`/journal/${id}`);
+    const { data } = await client.delete(`/journal/${id}`, { params: { user_id: getUserId() } });
     return data;
 }
 export async function markJournalReviewed(id) {
-    const { data } = await client.post(`/journal/${id}/review`);
+    const { data } = await client.post(`/journal/${id}/review`, null, { params: { user_id: getUserId() } });
     return data;
 }
 
@@ -320,7 +337,7 @@ export async function computePositionSizing(payload) {
 
 // Anti-Portfolio
 export async function getAntiPortfolio() {
-    const { data } = await client.get("/anti-portfolio");
+    const { data } = await client.get("/anti-portfolio", { params: { user_id: getUserId() } });
     return data;
 }
 

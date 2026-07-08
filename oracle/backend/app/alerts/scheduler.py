@@ -98,7 +98,9 @@ def _generate_and_store_report(report_type: str) -> None:
     try:
         from app.veda.reporting import build_eod_report, build_eow_report, build_macro_report
 
-        holdings = session.query(VedaPortfolioHolding).all()
+        # Operator-level stored report — scope to the default portfolio so it
+        # never aggregates multiple real users' holdings (BUG-030).
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id="default").all()
         latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
             VedaRankingSnapshot.analyzed_at.desc()).first()
         snapshots = []

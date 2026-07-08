@@ -1,12 +1,14 @@
 import { useEffect, useState, useCallback } from "react";
 import { Bell, Plus, Trash2, CheckCircle, Clock, ArrowUp, ArrowDown, X, Brain } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
+import { getUserId } from "../api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
 // ── API helpers ───────────────────────────────────────────────────────────────
+// BUG-030: every alert call carries the per-browser user_id so alerts are isolated.
 async function fetchAlerts() {
-  const r = await fetch(`${API_BASE}/alerts`);
+  const r = await fetch(`${API_BASE}/alerts?user_id=${encodeURIComponent(getUserId())}`);
   if (!r.ok) throw new Error("Failed to fetch alerts");
   return r.json();
 }
@@ -14,16 +16,16 @@ async function createAlert(ticker, targetPrice, direction, note) {
   const r = await fetch(`${API_BASE}/alerts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ticker, target_price: targetPrice, direction, note }),
+    body: JSON.stringify({ ticker, target_price: targetPrice, direction, note, user_id: getUserId() }),
   });
   if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || "Failed to create alert"); }
   return r.json();
 }
 async function deleteAlert(id) {
-  await fetch(`${API_BASE}/alerts/${id}`, { method: "DELETE" });
+  await fetch(`${API_BASE}/alerts/${id}?user_id=${encodeURIComponent(getUserId())}`, { method: "DELETE" });
 }
 async function markSeen(id) {
-  await fetch(`${API_BASE}/alerts/${id}/seen`, { method: "POST" });
+  await fetch(`${API_BASE}/alerts/${id}/seen?user_id=${encodeURIComponent(getUserId())}`, { method: "POST" });
 }
 
 // ── Toast notification ────────────────────────────────────────────────────────

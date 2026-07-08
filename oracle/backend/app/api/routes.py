@@ -6,7 +6,12 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+
+# Multi-user isolation (BUG-030): every per-user table is keyed by this id,
+# which the frontend passes (a UUID stored in localStorage). "default" is the
+# legacy single-user bucket that pre-migration rows fall into.
+DEFAULT_USER_ID = "default"
 from pydantic import BaseModel
 
 from app.api.schemas import AnalyzeRequest, ManualEntryRequest, NarrativeRequest, ValuationRequest, WeightsInput
@@ -988,6 +993,7 @@ def create_alert(body: dict):
     target = body.get("target_price")
     direction = (body.get("direction") or "").lower()
     note = (body.get("note") or "").strip() or None
+    user_id = (body.get("user_id") or DEFAULT_USER_ID)
 
     if not ticker:
         raise HTTPException(status_code=422, detail="ticker is required")
@@ -998,7 +1004,7 @@ def create_alert(body: dict):
 
     session = get_session()
     try:
-        alert = PriceAlert(ticker=ticker, target_price=float(target), direction=direction, note=note)
+        alert = PriceAlert(user_id=user_id, ticker=ticker, target_price=float(target), direction=direction, note=note)
         session.add(alert)
         session.commit()
         session.refresh(alert)
@@ -1008,23 +1014,25 @@ def create_alert(body: dict):
 
 
 @router.get("/alerts")
-def list_alerts():
-    """Return all alerts (triggered and pending), newest first."""
+def list_alerts(user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Return this user's alerts (triggered and pending), newest first."""
     session = get_session()
     try:
-        alerts = session.query(PriceAlert).order_by(PriceAlert.created_at.desc()).all()
+        alerts = (session.query(PriceAlert)
+                  .filter_by(user_id=user_id)
+                  .order_by(PriceAlert.created_at.desc()).all())
         return [_alert_to_dict(a) for a in alerts]
     finally:
         session.close()
 
 
 @router.delete("/alerts/{alert_id}")
-def delete_alert(alert_id: int):
-    """Delete an alert by ID."""
+def delete_alert(alert_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Delete one of this user's alerts by ID."""
     session = get_session()
     try:
         alert = session.get(PriceAlert, alert_id)
-        if not alert:
+        if not alert or alert.user_id != user_id:
             raise HTTPException(status_code=404, detail="Alert not found")
         session.delete(alert)
         session.commit()
@@ -1034,12 +1042,12 @@ def delete_alert(alert_id: int):
 
 
 @router.post("/alerts/{alert_id}/seen")
-def mark_alert_seen(alert_id: int):
-    """Mark a triggered alert as seen (dismisses the notification badge)."""
+def mark_alert_seen(alert_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Mark one of this user's triggered alerts as seen."""
     session = get_session()
     try:
         alert = session.get(PriceAlert, alert_id)
-        if not alert:
+        if not alert or alert.user_id != user_id:
             raise HTTPException(status_code=404, detail="Alert not found")
         alert.seen = True
         session.commit()
@@ -1051,6 +1059,7 @@ def mark_alert_seen(alert_id: int):
 def _alert_to_dict(a: PriceAlert) -> dict:
     return {
         "id": a.id,
+        "user_id": a.user_id,
         "ticker": a.ticker,
         "target_price": a.target_price,
         "direction": a.direction,
@@ -1163,6 +1172,7 @@ def delete_intelligence_alert(alert_id: int):
 # ---------------------------------------------------------------------------
 
 class DecisionLogCreate(BaseModel):
+    user_id: str = DEFAULT_USER_ID
     ticker: str
     company_name: str | None = None
     action: str  # BUY | SELL | WATCH
@@ -1179,12 +1189,14 @@ class DecisionLogCreate(BaseModel):
 
 
 @router.get("/journal")
-def list_journal():
-    """Return all decision log entries, newest first, with current return."""
+def list_journal(user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Return this user's decision log entries, newest first, with current return."""
     from app.db.models import DecisionLog, OrveScoreSnapshot
     session = get_session()
     try:
-        rows = session.query(DecisionLog).order_by(DecisionLog.created_at.desc()).all()
+        rows = (session.query(DecisionLog)
+                .filter_by(user_id=user_id)
+                .order_by(DecisionLog.created_at.desc()).all())
 
         # Fetch most-recent snapshot price per ticker (cheap — no live fetch)
         tickers = list({r.ticker for r in rows})
@@ -1202,6 +1214,15 @@ def list_journal():
             if cur and r.price_at_decision and r.price_at_decision > 0:
                 return round((cur - r.price_at_decision) / r.price_at_decision * 100, 1)
             return None
+
+        def _age_days(dt):
+            # SQLite drops tzinfo on read, so a stored aware datetime comes back
+            # naive — coerce to UTC before subtracting to avoid a TypeError.
+            if not dt:
+                return None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - dt).days
 
         return {"decisions": [
             {
@@ -1221,7 +1242,7 @@ def list_journal():
                 "notes": r.notes,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
-                "age_days": (datetime.now(timezone.utc) - r.created_at).days if r.created_at else None,
+                "age_days": _age_days(r.created_at),
                 "current_return_pct": _return_pct(r),
                 "current_price": price_map.get(r.ticker),
                 "sell_review_needed": (
@@ -1242,6 +1263,7 @@ def create_journal_entry(body: DecisionLogCreate):
     session = get_session()
     try:
         entry = DecisionLog(
+            user_id=body.user_id or DEFAULT_USER_ID,
             ticker=body.ticker.upper(),
             company_name=body.company_name,
             action=body.action.upper(),
@@ -1265,12 +1287,12 @@ def create_journal_entry(body: DecisionLogCreate):
 
 
 @router.delete("/journal/{entry_id}")
-def delete_journal_entry(entry_id: int):
+def delete_journal_entry(entry_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
     from app.db.models import DecisionLog
     session = get_session()
     try:
         e = session.get(DecisionLog, entry_id)
-        if e:
+        if e and e.user_id == user_id:
             session.delete(e)
             session.commit()
         return {"status": "deleted"}
@@ -1279,12 +1301,12 @@ def delete_journal_entry(entry_id: int):
 
 
 @router.post("/journal/{entry_id}/review")
-def mark_journal_reviewed(entry_id: int):
+def mark_journal_reviewed(entry_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
     from app.db.models import DecisionLog
     session = get_session()
     try:
         e = session.get(DecisionLog, entry_id)
-        if e:
+        if e and e.user_id == user_id:
             e.reviewed_at = datetime.now(timezone.utc)
             session.commit()
         return {"status": "ok"}
@@ -1361,14 +1383,15 @@ def compute_position_sizing(body: PositionSizingRequest):
 # ---------------------------------------------------------------------------
 
 @router.get("/anti-portfolio")
-def anti_portfolio():
+def anti_portfolio(user_id: str = Query(default=DEFAULT_USER_ID)):
     """Stocks you analysed but never logged a decision for — tracked anyway.
     Shows what you passed on and what it returned since you first looked."""
     from app.db.models import DecisionLog, OrveScoreSnapshot
     session = get_session()
     try:
-        # Tickers that have a decision log entry
-        logged = {r.ticker for r in session.query(DecisionLog.ticker).distinct()}
+        # Tickers that have a decision log entry for this user
+        logged = {r.ticker for r in
+                  session.query(DecisionLog.ticker).filter_by(user_id=user_id).distinct()}
 
         # All analysed tickers with at least one snapshot
         all_snaps = session.query(OrveScoreSnapshot).all()

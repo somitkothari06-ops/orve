@@ -352,11 +352,11 @@ def add_catalyst(
 # ─── Portfolio holdings ────────────────────────────────────────────────
 
 @router.get("/portfolio")
-def portfolio_summary(run_id: str = Query(None)):
+def portfolio_summary(run_id: str = Query(None), user_id: str = Query(default=DEFAULT_USER_ID)):
     """Aggregate portfolio holdings with current ranking data."""
     session = get_session()
     try:
-        holdings = session.query(VedaPortfolioHolding).all()
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id=user_id).all()
         if not holdings:
             return {"holdings": [], "total_value": 0, "total_cost": 0, "unrealised_pnl": 0,
                     "sector_exposure": {}, "top_holdings": []}
@@ -518,11 +518,12 @@ def add_holding(
     shares: float = Query(...),
     avg_cost_per_share: float = Query(None),
     notes: str = Query(None),
+    user_id: str = Query(default=DEFAULT_USER_ID),
 ):
-    """Add or update a portfolio holding. Upserts on ticker."""
+    """Add or update a portfolio holding. Upserts on (user_id, ticker)."""
     session = get_session()
     try:
-        existing = session.get(VedaPortfolioHolding, ticker)
+        existing = session.get(VedaPortfolioHolding, (user_id, ticker))
         now = datetime.now(timezone.utc)
         if existing:
             existing.shares = shares
@@ -530,7 +531,7 @@ def add_holding(
             if notes is not None: existing.notes = notes
             existing.updated_at = now
         else:
-            existing = VedaPortfolioHolding(ticker=ticker, shares=shares,
+            existing = VedaPortfolioHolding(user_id=user_id, ticker=ticker, shares=shares,
                                             avg_cost_per_share=avg_cost_per_share,
                                             notes=notes, added_at=now, updated_at=now)
             session.add(existing)
@@ -541,11 +542,11 @@ def add_holding(
 
 
 @router.delete("/portfolio/holdings/{ticker}")
-def remove_holding(ticker: str):
+def remove_holding(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
     """Remove a portfolio holding."""
     session = get_session()
     try:
-        row = session.get(VedaPortfolioHolding, ticker)
+        row = session.get(VedaPortfolioHolding, (user_id, ticker))
         if row:
             session.delete(row)
             session.commit()
@@ -646,7 +647,7 @@ def calibration_readout():
 
     session = get_session()
     try:
-        holdings = session.query(VedaPortfolioHolding).all()
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id=DEFAULT_USER_ID).all()
         latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
             VedaRankingSnapshot.analyzed_at.desc()).first()
         snapshots = []
@@ -672,7 +673,7 @@ def eod_report():
     except Exception:
         return {"portfolio_value": None, "daily_pnl": None, "top_gainers": [], "top_losers": [], "market_movers": [], "variance_flags": []}
     try:
-        holdings = session.query(VedaPortfolioHolding).all()
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id=DEFAULT_USER_ID).all()
         latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
             VedaRankingSnapshot.analyzed_at.desc()).first()
         snapshots = []
@@ -709,7 +710,7 @@ def eow_report():
     except Exception:
         return {"portfolio_value": None, "weekly_pnl": None, "gainers": [], "losers": [], "variance_flags": []}
     try:
-        holdings = session.query(VedaPortfolioHolding).all()
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id=DEFAULT_USER_ID).all()
         latest_run = session.query(VedaRankingSnapshot.run_id).order_by(
             VedaRankingSnapshot.analyzed_at.desc()).first()
         snapshots = []
