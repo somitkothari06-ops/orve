@@ -185,6 +185,45 @@ def _rescore_earnings_results() -> None:
         session.close()
 
 
+def _run_top_picks_batch() -> None:
+    """Nightly: quality-gate -> score the analysed universe -> store ranked pick
+    cards so the Top Picks tab is instant. Heavy (one analysis per ticker), so
+    it's capped and runs after the daily ingest. Best-effort — never raises."""
+    try:
+        from app.api.routes import _run_analysis
+        from app.api.schemas import WeightsInput
+        from app.db.models import OrveScoreSnapshot, VedaStoredReport
+        from app.intelligence.top_picks import run_batch
+        from app.veda.quality_gate import run_quality_gate
+
+        session = get_session()
+        try:
+            universe = [t[0] for t in session.query(OrveScoreSnapshot.ticker).distinct()][:80]
+        finally:
+            session.close()
+        if not universe:
+            logger.info("Top Picks batch skipped — no analysed universe yet")
+            return
+
+        def _quality(t):
+            try:
+                return run_quality_gate(t).passed
+            except Exception:
+                return True
+
+        result = run_batch(universe, lambda t: _run_analysis(t, WeightsInput()), _quality, top_n=25)
+        session = get_session()
+        try:
+            session.add(VedaStoredReport(report_type="top_picks", content=result))
+            session.commit()
+        finally:
+            session.close()
+        logger.info("Top Picks batch stored: %s picks from %s considered",
+                    result.get("scored"), result.get("considered"))
+    except Exception as exc:
+        logger.warning("Top Picks batch error: %s", exc)
+
+
 def start_scheduler() -> None:
     global _scheduler
     if _scheduler is not None:
@@ -204,8 +243,11 @@ def start_scheduler() -> None:
     # EOW at Friday 5pm IST = 11:30 UTC
     _scheduler.add_job(_generate_and_store_report, "cron", day_of_week="fri", hour=11, minute=30,
                        args=("eow",), id="eow_report", max_instances=1)
+    # Nightly Top Picks batch at ~11pm IST = 17:30 UTC, after the daily ingest.
+    _scheduler.add_job(_run_top_picks_batch, "cron", hour=17, minute=30,
+                       id="top_picks_batch", max_instances=1, misfire_grace_time=3600)
     _scheduler.start()
-    logger.info("Price alert scheduler started (60s interval, EOD/EOW cron)")
+    logger.info("Price alert scheduler started (60s interval, EOD/EOW + nightly Top Picks cron)")
 
 
 def stop_scheduler() -> None:
