@@ -1256,6 +1256,32 @@ def list_journal(user_id: str = Query(default=DEFAULT_USER_ID)):
         session.close()
 
 
+@router.get("/journal/scorecard")
+def journal_scorecard(user_id: str = Query(default=DEFAULT_USER_ID)):
+    """You-vs-the-model: grade this user's overrides of the model in hindsight."""
+    from app.db.models import DecisionLog, OrveScoreSnapshot
+    from app.intelligence.scorecard import compute_scorecard
+    session = get_session()
+    try:
+        rows = session.query(DecisionLog).filter_by(user_id=user_id).all()
+        decisions = [{
+            "ticker": r.ticker, "company_name": r.company_name, "action": r.action,
+            "verdict": r.verdict, "price_at_decision": r.price_at_decision, "quantity": r.quantity,
+        } for r in rows]
+
+        price_map: dict = {}
+        for t in {r.ticker for r in rows}:
+            snap = (session.query(OrveScoreSnapshot)
+                    .filter_by(ticker=t)
+                    .order_by(OrveScoreSnapshot.snapshot_date.desc()).first())
+            if snap and snap.price_at_snapshot:
+                price_map[t] = snap.price_at_snapshot
+
+        return compute_scorecard(decisions, price_map).to_dict()
+    finally:
+        session.close()
+
+
 @router.post("/journal")
 def create_journal_entry(body: DecisionLogCreate):
     """Log a new investment decision."""

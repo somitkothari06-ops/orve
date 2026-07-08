@@ -541,6 +541,112 @@ def add_holding(
         session.close()
 
 
+def _cards_from_snapshots(session, limit: int) -> list[dict]:
+    """Lightweight pick cards from the latest ORVE Score snapshot per ticker.
+    Keeps the Top Picks tab alive without a live batch run — score + verdict +
+    price only (no fair-value math), tagged as snapshot-sourced."""
+    from app.db.models import OrveScoreSnapshot
+    rows = session.query(OrveScoreSnapshot).all()
+    latest: dict = {}
+    for s in rows:
+        cur = latest.get(s.ticker)
+        if cur is None or s.snapshot_date > cur.snapshot_date:
+            latest[s.ticker] = s
+    ranked = sorted(latest.values(), key=lambda s: s.orve_score or 0, reverse=True)[:limit]
+    cards = []
+    for i, s in enumerate(ranked, 1):
+        cards.append({
+            "rank": i, "ticker": s.ticker, "company_name": s.company_name,
+            "sector": s.sector, "verdict": s.verdict,
+            "orve_score": round(s.orve_score, 1) if s.orve_score is not None else None,
+            "current_price": s.price_at_snapshot, "fair_value": None,
+            "upside_pct": None, "accumulation_below": None, "in_accumulation_range": None,
+            "horizon_years": 3, "why": None, "flip_triggers": [],
+            "as_of": s.snapshot_date, "source": "snapshot",
+        })
+    return cards
+
+
+@router.get("/top-picks")
+def get_top_picks(limit: int = Query(20, ge=1, le=100)):
+    """Today's best-rated stocks. Serves the latest stored nightly batch run if
+    present (rich cards), else falls back to ranking existing score snapshots."""
+    from app.db.models import VedaStoredReport
+    session = get_session()
+    try:
+        stored = (session.query(VedaStoredReport)
+                  .filter_by(report_type="top_picks")
+                  .order_by(VedaStoredReport.generated_at.desc()).first())
+        if stored and stored.content and stored.content.get("picks"):
+            picks = stored.content["picks"][:limit]
+            return {"picks": picks, "generated_at": stored.generated_at.isoformat(),
+                    "source": "batch", "considered": stored.content.get("considered")}
+        return {"picks": _cards_from_snapshots(session, limit),
+                "generated_at": None, "source": "snapshot"}
+    finally:
+        session.close()
+
+
+@router.post("/top-picks/run")
+def run_top_picks(top_n: int = Query(20, ge=1, le=100), universe_limit: int = Query(60, ge=1, le=500)):
+    """Run the full pick-card batch over the analysed universe and store it.
+    Heavy (one analysis per ticker) — meant for the nightly scheduler. Universe
+    defaults to tickers we've already scored, capped by universe_limit."""
+    from app.db.models import OrveScoreSnapshot, VedaStoredReport
+    from app.intelligence.top_picks import run_batch
+    from app.veda.quality_gate import run_quality_gate
+
+    session = get_session()
+    try:
+        universe = [t[0] for t in session.query(OrveScoreSnapshot.ticker).distinct()][:universe_limit]
+    finally:
+        session.close()
+
+    if not universe:
+        return {"picks": [], "considered": 0, "note": "No analysed tickers yet to build a universe from."}
+
+    def _quality(t):
+        try:
+            return run_quality_gate(t).passed
+        except Exception:
+            return True  # don't let a gate error drop an otherwise good stock
+
+    result = run_batch(universe, lambda t: _run_analysis(t, WeightsInput()), _quality, top_n=top_n)
+
+    session = get_session()
+    try:
+        session.add(VedaStoredReport(report_type="top_picks", content=result))
+        session.commit()
+    finally:
+        session.close()
+    return result
+
+
+@router.get("/crisis")
+def list_crises():
+    """The historical crisis windows the simulator can replay."""
+    from app.intelligence.crisis import CRISES
+    return {"crises": [{"key": c.key, "name": c.name, "start": c.start, "end": c.end,
+                        "blurb": c.blurb} for c in CRISES.values()]}
+
+
+@router.get("/crisis/{crisis_key}")
+def simulate_crisis_endpoint(crisis_key: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+    """Replay this user's current portfolio through a historical crisis."""
+    from app.intelligence.crisis import simulate_for
+    session = get_session()
+    try:
+        holdings = [{"ticker": h.ticker, "shares": h.shares}
+                    for h in session.query(VedaPortfolioHolding).filter_by(user_id=user_id).all()]
+    finally:
+        session.close()
+    if not holdings:
+        from app.intelligence.crisis import CrisisResult
+        return CrisisResult(False, headline="No holdings to simulate",
+                            detail="Add holdings to your portfolio to run the crisis simulator.").to_dict()
+    return simulate_for(holdings, crisis_key).to_dict()
+
+
 @router.delete("/portfolio/holdings/{ticker}")
 def remove_holding(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
     """Remove a portfolio holding."""
