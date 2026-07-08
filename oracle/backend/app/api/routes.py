@@ -363,6 +363,8 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
         },
     }
     result["intelligence"] = _compute_intelligence(result, _screener_sr)
+    result["delivery_signal"] = _compute_delivery_signal(stock.ticker)
+    result["fd_benchmark"] = _compute_fd_benchmark(price, blended.base)
 
     # Record this score for forward-cohort tracking (idempotent per day, never raises).
     try:
@@ -385,6 +387,41 @@ def _compute_intelligence(analysis: dict, screener_result) -> dict:
     except Exception as _e:
         logger.warning("Intelligence scoring failed: %s", _e)
         return {"orve_score": None, "verdict": None, "pillars": {}, "financial_health": {}, "red_flags": [], "green_flags": []}
+
+
+def _compute_delivery_signal(ticker: str) -> dict:
+    """Delivery conviction read from our own NSE delivery data. Degrades to
+    INSUFFICIENT (never raises) when the price DB isn't populated yet."""
+    try:
+        from app.data import store
+        from app.intelligence.delivery import compute_delivery_signal, DeliverySignal
+        conn = store.connect()
+        try:
+            isin = store.resolve_isin(ticker, conn)
+            if not isin:
+                return DeliverySignal("INSUFFICIENT", "neutral",
+                                      "Delivery data unavailable",
+                                      "No ISIN match for this ticker in the price DB.").to_dict()
+            from app.intelligence.delivery import signal_for
+            return signal_for(isin, conn).to_dict()
+        finally:
+            conn.close()
+    except Exception as _e:
+        logger.warning("Delivery signal failed for %s: %s", ticker, _e)
+        from app.intelligence.delivery import DeliverySignal
+        return DeliverySignal("INSUFFICIENT", "neutral", "Delivery data unavailable",
+                              "Delivery % isn't available for this stock yet.").to_dict()
+
+
+def _compute_fd_benchmark(current_price, fair_value) -> dict:
+    """Frame the blend's fair value against a bank FD (SEBI-safe, conditional)."""
+    try:
+        from app.intelligence.fd_benchmark import fd_benchmark
+        return fd_benchmark(current_price, fair_value).to_dict()
+    except Exception as _e:
+        logger.warning("FD benchmark failed: %s", _e)
+        from app.intelligence.fd_benchmark import FDComparison
+        return FDComparison(False, headline="FD comparison unavailable").to_dict()
 
 
 @router.get("/analyze")

@@ -437,6 +437,63 @@ function SignalChip({ label, status, icon: _Icon }) {
   );
 }
 
+const TONE_COLOR = {
+  green: "var(--up)", red: "var(--down)", warn: "var(--amber, #e8a13a)", neutral: "var(--ink-4)",
+};
+
+function OwnDataSignals({ data, cs }) {
+  const dsig = data.delivery_signal;
+  const fd = data.fd_benchmark;
+  const hasDelivery = dsig && dsig.signal && dsig.signal !== "INSUFFICIENT";
+  const hasFd = fd && fd.available;
+  if (!hasDelivery && !hasFd) return null;
+
+  return (
+    <ParallaxSection className="machina-rim glass-panel" speed={0.1} style={{ gridArea: "own", padding: 20 }}>
+      <div className="eyebrow" style={{ marginBottom: 12 }}>Own-data signals · NSE delivery + FD frame</div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        {/* Delivery conviction */}
+        <div style={{ borderLeft: `2px solid ${TONE_COLOR[dsig?.tone] || "var(--line)"}`, paddingLeft: 12 }}>
+          <div className="eyebrow" style={{ marginBottom: 4 }}>Delivery signal</div>
+          {hasDelivery ? (
+            <>
+              <div style={{ fontSize: 14, fontWeight: 600, color: TONE_COLOR[dsig.tone] || "var(--ink)", marginBottom: 4 }}>
+                {dsig.headline}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>{dsig.detail}</p>
+              {dsig.recent_delivery_pct != null && (
+                <div className="mono" style={{ fontSize: 11, color: "var(--ink-4)", marginTop: 6 }}>
+                  {dsig.recent_delivery_pct}% recent vs {dsig.baseline_delivery_pct}% norm · price {dsig.price_trend_pct > 0 ? "+" : ""}{dsig.price_trend_pct}%
+                </div>
+              )}
+            </>
+          ) : (
+            <p style={{ fontSize: 12, color: "var(--ink-4)", margin: 0 }}>Delivery % not available for this stock yet.</p>
+          )}
+        </div>
+
+        {/* FD-beater frame */}
+        <div style={{ borderLeft: `2px solid ${hasFd ? (fd.beats_fd ? "var(--up)" : "var(--down)") : "var(--line)"}`, paddingLeft: 12 }}>
+          <div className="eyebrow" style={{ marginBottom: 4 }}>Vs a fixed deposit</div>
+          {hasFd ? (
+            <>
+              <div style={{ fontSize: 14, fontWeight: 600, color: fd.beats_fd ? "var(--up)" : "var(--down)", marginBottom: 4 }}>
+                {fd.headline}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>{fd.detail}</p>
+              <div className="mono" style={{ fontSize: 11, color: "var(--ink-4)", marginTop: 6 }}>
+                ~{fd.implied_cagr_pct}%/yr implied vs {fd.fd_cagr_pct}% FD · must reach {cs}{fmtNum(fd.price_to_beat_fd, 0)}
+              </div>
+            </>
+          ) : (
+            <p style={{ fontSize: 12, color: "var(--ink-4)", margin: 0 }}>Needs a valid price and fair value to compare.</p>
+          )}
+        </div>
+      </div>
+    </ParallaxSection>
+  );
+}
+
 export default function Snapshot({ data, onSeeDetails }) {
   const [story, setStory] = useState(null);
   const [guard, setGuard] = useState(null);
@@ -616,6 +673,8 @@ export default function Snapshot({ data, onSeeDetails }) {
           Projected price range based on {data.volatility_cone?.annualized_volatility != null ? `${(data.volatility_cone.annualized_volatility * 100).toFixed(0)}%` : "N/A"} annualized volatility. The cone widens as uncertainty grows with time.
         </p>
       </ParallaxSection>
+
+      <OwnDataSignals data={data} cs={cs} />
 
       <motion.div className="glass-panel" style={{ gridArea: "feed", padding: 20 }}
         initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
