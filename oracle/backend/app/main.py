@@ -46,6 +46,26 @@ app.include_router(router, prefix="/api")
 app.include_router(veda_router)
 
 
+@app.post("/_ops/fix-cone-observation-schema")
+def _fix_cone_observation_schema(secret: str = ""):
+    """TEMPORARY one-time migration endpoint — remove after running once.
+    cone_observation.closed is stored as integer in prod (predates the
+    model's Boolean type); this converts it to a real boolean so ORM
+    inserts/filters stop raising 'operator does not exist: integer = boolean'."""
+    if secret != os.environ.get("OPS_MIGRATION_SECRET", "__unset__"):
+        return {"ok": False, "error": "unauthorized"}
+    from app.db.session import engine
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE cone_observation ALTER COLUMN closed TYPE boolean "
+                "USING (closed <> 0)"
+            )
+        return {"ok": True}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 @app.get("/health")
 def health():
     """Liveness + market-data freshness. `last_ingested_date` lets the frontend
