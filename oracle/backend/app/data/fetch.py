@@ -24,7 +24,7 @@ import logging
 import threading
 import time
 import warnings
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError, as_completed
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -63,6 +63,12 @@ _PERIOD_TO_DAYS = {
     "5y": 1830, "10y": 3660, "max": 5000,
 }
 
+# jugaad-data's stock_df() exposes no timeout knob and can hang indefinitely
+# on an unresponsive NSE server. 20s is generous for a normal response
+# (typically <2s) while bounding worst case well below Render's own request
+# timeout, so a hang degrades to empty instead of wedging the whole worker.
+_JUGAAD_TIMEOUT_SECONDS = 20
+
 
 @dataclass
 class StockData:
@@ -85,6 +91,15 @@ def _fetch_price_history_jugaad(symbol: str, period: str) -> pd.DataFrame:
 
     Returns an empty DataFrame on any failure so the caller can decide
     whether to raise or degrade.
+
+    jugaad-data's stock_df() takes no timeout argument and the underlying
+    NSE HTTP call can hang indefinitely if NSE's server stops responding
+    mid-request (confirmed in production: BHARTIARTL.NS wedged the entire
+    single-worker instance for ~4+ minutes, timing out every other request
+    including /health, until a manual restart recovered it). stock_df()
+    runs in a bounded worker here — if it doesn't return within
+    _JUGAAD_TIMEOUT_SECONDS, we give up and degrade to empty rather than
+    let one bad NSE response take the whole app down for every user.
     """
     try:
         with warnings.catch_warnings():
@@ -95,7 +110,23 @@ def _fetch_price_history_jugaad(symbol: str, period: str) -> pd.DataFrame:
         to_date = date.today()
         from_date = to_date - timedelta(days=days)
 
-        df = stock_df(symbol=symbol, from_date=from_date, to_date=to_date, series="EQ")
+        # Deliberately NOT a `with` block: ThreadPoolExecutor.__exit__ calls
+        # shutdown(wait=True), which would block on the very hang we're
+        # trying to escape. A stuck stock_df() call leaks one daemon-ish
+        # thread in that case — an acceptable trade for never blocking the
+        # request thread again; the leaked thread dies with the process on
+        # the next deploy, and NSE hangs are rare enough that leak growth is
+        # bounded in practice.
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(stock_df, symbol=symbol, from_date=from_date, to_date=to_date, series="EQ")
+        try:
+            df = future.result(timeout=_JUGAAD_TIMEOUT_SECONDS)
+        except FutureTimeoutError:
+            logger.warning("jugaad-data timed out after %ss for %s — degrading to empty",
+                            _JUGAAD_TIMEOUT_SECONDS, symbol)
+            pool.shutdown(wait=False)
+            return pd.DataFrame()
+        pool.shutdown(wait=False)
         if df is None or df.empty:
             return pd.DataFrame()
 
