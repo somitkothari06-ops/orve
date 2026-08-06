@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import pandas as pd
+from sqlalchemy import Integer, cast
 from sqlalchemy.orm import Session
 
 from app.db.models import ConeObservation
@@ -91,7 +92,14 @@ def _approx_target_date(dates, last_idx: int, horizon_days: int) -> date:
 def resolve_due_observations(session: Session, ticker: str, price_history: pd.DataFrame) -> int:
     """Close out any logged observation whose target date now has a real
     close in price_history. Returns the number resolved."""
-    open_obs = session.query(ConeObservation).filter_by(ticker=ticker, closed=False).all()
+    # Explicit cast rather than filter_by(closed=False): the deployed Postgres
+    # table has `closed` stored as integer (created before the model's Boolean
+    # type), so a bare `closed = false` comparison raises "operator does not
+    # exist: integer = boolean". Casting to Integer works against either an
+    # actual boolean or integer column, so this survives a future schema fix too.
+    open_obs = session.query(ConeObservation).filter(
+        ConeObservation.ticker == ticker, cast(ConeObservation.closed, Integer) == 0
+    ).all()
     if not open_obs:
         return 0
 
@@ -134,7 +142,9 @@ class CalibrationSummary:
 
 
 def calibration_summary(session: Session, ticker: str) -> CalibrationSummary:
-    closed = session.query(ConeObservation).filter_by(ticker=ticker, closed=True).all()
+    closed = session.query(ConeObservation).filter(
+        ConeObservation.ticker == ticker, cast(ConeObservation.closed, Integer) == 1
+    ).all()
     if len(closed) < MIN_CLOSED_OBSERVATIONS:
         return CalibrationSummary(
             has_enough_data=False,
