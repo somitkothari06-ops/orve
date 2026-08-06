@@ -185,6 +185,14 @@ export async function vedaGetPortfolio(runId) {
     const { data } = await client.get("/veda/portfolio", { params: { run_id: runId, user_id: getUserId() } });
     return data;
 }
+export async function vedaGetPortfolioRisk(runId) {
+    const { data } = await client.get("/veda/portfolio/risk", { params: { run_id: runId, user_id: getUserId() } });
+    return data;
+}
+export async function getSimilarBusinesses(ticker, topN = 5, crossSectorOnly = false) {
+    const { data } = await client.get(`/peers/${ticker}/similar`, { params: { top_n: topN, cross_sector_only: crossSectorOnly } });
+    return data;
+}
 export async function vedaAddHolding(ticker, shares, avgCost, notes) {
     const { data } = await client.post("/veda/portfolio/holdings", null, {
         params: { ticker, shares, avg_cost_per_share: avgCost, notes, user_id: getUserId() }

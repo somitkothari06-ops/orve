@@ -46,8 +46,17 @@ def _pct_diff_series(ours, theirs) -> tuple[int, float | None]:
     import pandas as pd  # local import so the module loads without pandas in trivial paths
     a = ours["Close"].copy()
     b = theirs["Close"].copy()
-    a.index = pd.to_datetime(a.index).normalize()
-    b.index = pd.to_datetime(b.index).normalize()
+    a_idx = pd.to_datetime(a.index)
+    b_idx = pd.to_datetime(b.index)
+    # yfinance returns a tz-aware index (exchange local time); our DB series is
+    # tz-naive. Strip tz before normalize() — comparing naive vs aware raises,
+    # and normalize() alone doesn't drop tz-awareness.
+    if a_idx.tz is not None:
+        a_idx = a_idx.tz_localize(None)
+    if b_idx.tz is not None:
+        b_idx = b_idx.tz_localize(None)
+    a.index = a_idx.normalize()
+    b.index = b_idx.normalize()
     joined = pd.concat([a.rename("ours"), b.rename("theirs")], axis=1).dropna()
     if joined.empty:
         return (0, None)

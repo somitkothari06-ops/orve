@@ -99,10 +99,29 @@ def _fetch_price_history_jugaad(symbol: str, period: str) -> pd.DataFrame:
         if df is None or df.empty:
             return pd.DataFrame()
 
-        # Normalise to yfinance column names
-        df = df.rename(columns={"DATE": "Date", "OPEN": "Open", "HIGH": "High",
-                                 "LOW": "Low", "CLOSE": "Close", "VOLUME": "Volume"})
-        df = df[["Date", "Open", "High", "Low", "Close", "Volume"]].copy()
+        # Normalise to yfinance column names. jugaad-data has shipped at least
+        # two schemas: the legacy short names (DATE/OPEN/CLOSE/VOLUME) and the
+        # current CH_-prefixed NSE names (CH_TIMESTAMP/CH_OPENING_PRICE/
+        # CH_CLOSING_PRICE/CH_TOT_TRADED_QTY) — caught testing SPICEJET.NS,
+        # where the legacy names silently matched nothing and this fallback
+        # returned empty instead of raising, masking a real yfinance 404.
+        # Tolerant lookup so a third rename doesn't silently break this again.
+        rename_map = {
+            "DATE": "Date", "CH_TIMESTAMP": "Date",
+            "OPEN": "Open", "CH_OPENING_PRICE": "Open",
+            "HIGH": "High", "CH_TRADE_HIGH_PRICE": "High",
+            "LOW": "Low", "CH_TRADE_LOW_PRICE": "Low",
+            "CLOSE": "Close", "CH_CLOSING_PRICE": "Close",
+            "VOLUME": "Volume", "CH_TOT_TRADED_QTY": "Volume",
+        }
+        df = df.rename(columns=rename_map)
+        required = ["Date", "Open", "High", "Low", "Close", "Volume"]
+        missing = [c for c in required if c not in df.columns]
+        if missing:
+            logger.warning("jugaad-data schema mismatch for %s: missing %s (columns: %s)",
+                            symbol, missing, list(df.columns))
+            return pd.DataFrame()
+        df = df[required].copy()
         df["Dividends"] = 0.0
         df["Stock Splits"] = 0.0
 

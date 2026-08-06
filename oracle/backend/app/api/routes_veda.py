@@ -512,6 +512,51 @@ def portfolio_summary(run_id: str = Query(None), user_id: str = Query(default=DE
         session.close()
 
 
+@router.get("/portfolio/risk")
+def portfolio_risk(run_id: str = Query(None), user_id: str = Query(default=DEFAULT_USER_ID),
+                    period: str = Query("1y")):
+    """Correlation-aware risk decomposition — each position's share of
+    portfolio VARIANCE, not just its share of capital. Complements the
+    capital-weight concentration check already in /portfolio."""
+    from app.intelligence.portfolio_risk import compute_portfolio_risk
+
+    session = get_session()
+    try:
+        holdings = session.query(VedaPortfolioHolding).filter_by(user_id=user_id).all()
+        if not holdings:
+            return {"available": False, "reason": "No holdings in portfolio"}
+
+        if run_id is None:
+            latest = session.query(VedaRankingSnapshot.run_id).order_by(
+                VedaRankingSnapshot.analyzed_at.desc()).first()
+            run_id = latest[0] if latest else None
+
+        tickers = [h.ticker for h in holdings]
+        rankings = {}
+        if run_id:
+            for r in session.query(VedaRankingSnapshot).filter(
+                    VedaRankingSnapshot.run_id == run_id,
+                    VedaRankingSnapshot.ticker.in_(tickers)).all():
+                rankings[r.ticker] = r
+
+        risk_inputs = []
+        for h in holdings:
+            r = rankings.get(h.ticker)
+            risk_inputs.append({
+                "ticker": h.ticker,
+                "shares": h.shares,
+                "current_price": r.current_price if r else None,
+            })
+
+        try:
+            return compute_portfolio_risk(risk_inputs, period=period)
+        except Exception as exc:
+            logger.warning("portfolio_risk computation failed: %s", exc)
+            return {"available": False, "reason": "Computation error"}
+    finally:
+        session.close()
+
+
 @router.post("/portfolio/holdings")
 def add_holding(
     ticker: str = Query(...),

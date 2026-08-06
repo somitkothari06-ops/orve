@@ -10,6 +10,51 @@ async function fetchPeers(ticker) {
   return res.json();
 }
 
+async function fetchSimilar(ticker) {
+  const res = await fetch(`${API_BASE}/peers/${ticker}/similar?top_n=5&cross_sector_only=true`);
+  if (!res.ok) throw new Error(`Similarity fetch failed: ${res.status}`);
+  return res.json();
+}
+
+// "Businesses like this one" — fundamentals-fingerprint similarity (value/
+// quality/moat/safety/growth pillar distance), not sector matching. Only
+// renders when the backend has enough pillar-snapshot coverage to be
+// meaningful (grows as the nightly Top Picks batch touches more tickers).
+function SimilarBusinesses({ ticker }) {
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchSimilar(ticker).then(d => { if (alive) setResult(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, [ticker]);
+
+  if (!result?.available || !result.similar?.length) return null;
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }} className="glass-panel" style={{ padding: 16 }}>
+      <div style={{ fontSize: 11, letterSpacing: "0.1em", color: "var(--ink-4)", marginBottom: 4 }}>
+        BUSINESSES LIKE THIS ONE
+      </div>
+      <div style={{ fontSize: 11, color: "var(--ink-5)", marginBottom: 12 }}>
+        Matched by fundamentals (value, quality, moat, safety, growth) — not sector tag.
+        Cross-sector matches only, so this surfaces names the sector-peer table above won't show.
+      </div>
+      {result.similar.map((s, i) => (
+        <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0",
+          borderBottom: i < result.similar.length - 1 ? "1px solid var(--line)" : "none" }}>
+          <span className="mono" style={{ fontWeight: 600, color: "var(--ink-2)", minWidth: 100 }}>
+            {s.ticker.replace(".NS", "").replace(".BO", "")}
+          </span>
+          <span style={{ fontSize: 11, color: "var(--ink-4)", flex: 1 }}>{s.company_name}</span>
+          <span style={{ fontSize: 10, color: "var(--ink-5)" }}>{s.sector}</span>
+        </div>
+      ))}
+    </motion.div>
+  );
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function fmtMcap(v) {
@@ -526,6 +571,8 @@ export default function Peers({ data }) {
           <span>Mkt cap filter 0.1× – 10× subject · Source: NSE via yfinance</span>
         </div>
       </motion.div>
+
+      <SimilarBusinesses ticker={data.ticker} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Plus, Trash2, RefreshCw, IndianRupee, ShieldAlert } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
-import { listCrises, simulateCrisis } from "../api";
+import { listCrises, simulateCrisis, vedaGetPortfolioRisk } from "../api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 const LS_KEY = "orve_portfolio";
@@ -208,6 +208,7 @@ export default function Portfolio({ onNavigate }) {
   const [quotes, setQuotes] = useState({});
   const [loading, setLoading] = useState(false);
   const [vedaIntel, setVedaIntel] = useState(null);
+  const [vedaRisk, setVedaRisk] = useState(null);
 
   const fetchQuotes = useCallback(async (list) => {
     if (list.length === 0) return;
@@ -231,6 +232,9 @@ export default function Portfolio({ onNavigate }) {
     fetch(`${API_BASE}/veda/portfolio`)
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (alive && d?.intelligence) setVedaIntel(d.intelligence); })
+      .catch(() => {});
+    vedaGetPortfolioRisk()
+      .then(d => { if (alive && d?.available) setVedaRisk(d); })
       .catch(() => {});
     return () => { alive = false; };
   }, []);
@@ -394,6 +398,40 @@ export default function Portfolio({ onNavigate }) {
                   <span>{rf}</span>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Correlation & risk contribution — a small position can dominate
+              portfolio risk while looking harmless by capital weight alone. */}
+          {vedaRisk && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+              <div style={{ fontSize: 10, color: "var(--ink-4)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>
+                Risk Contribution (not just capital weight)
+              </div>
+              {vedaRisk.headline && (
+                <div style={{ fontSize: 12, color: "var(--warn)", padding: "4px 0", marginBottom: 6, display: "flex", gap: 6 }}>
+                  <span>⚠</span>
+                  <span>{vedaRisk.headline}</span>
+                </div>
+              )}
+              {vedaRisk.positions?.map((p, i) => (
+                <div key={i} style={{ fontSize: 12, color: "var(--ink-3)", padding: "4px 0", display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="mono" style={{ fontWeight: 600, color: "var(--ink-2)", minWidth: 90 }}>{p.ticker.replace(".NS", "")}</span>
+                  <span style={{ fontSize: 10, color: "var(--ink-4)" }}>capital {p.capital_weight_pct}%</span>
+                  <span style={{ fontSize: 10, color: p.risk_vs_capital_gap_pct > 3 ? "var(--warn)" : "var(--ink-4)" }}>
+                    · risk {p.risk_weight_pct}%
+                  </span>
+                </div>
+              ))}
+              {vedaRisk.high_correlation_pairs?.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  {vedaRisk.high_correlation_pairs.map((pair, i) => (
+                    <div key={i} style={{ fontSize: 11, color: "var(--ink-4)", padding: "3px 0" }}>
+                      {pair.a.replace(".NS", "")} and {pair.b.replace(".NS", "")} move together (correlation {pair.correlation})
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </motion.div>

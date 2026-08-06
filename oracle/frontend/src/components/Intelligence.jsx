@@ -79,6 +79,119 @@ function SignalList({ signals }) {
   );
 }
 
+function ForensicRow({ label, value, subtext, color }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "6px 0" }}>
+      <div>
+        <div style={{ fontSize: 12, color: "var(--ink-2)", fontWeight: 500 }}>{label}</div>
+        {subtext && <div style={{ fontSize: 11, color: "var(--ink-5)", marginTop: 2 }}>{subtext}</div>}
+      </div>
+      <div className="mono" style={{ fontSize: 14, fontWeight: 700, color }}>{value}</div>
+    </div>
+  );
+}
+
+function ForensicScoreCard({ forensic }) {
+  if (!forensic) return null;
+  const altman = forensic.altman_z || {};
+  const beneish = forensic.beneish_m || {};
+  if (!altman.available && !beneish.available) return null;
+
+  const zoneColor = { safe: "var(--up)", grey: "var(--warn)", distress: "var(--down)" };
+  const zoneLabel = { safe: "Safe", grey: "Grey zone", distress: "Distress zone" };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.3 }}>
+      <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 12 }}>
+          FORENSIC ACCOUNTING CHECK
+        </div>
+
+        {altman.available ? (
+          <ForensicRow
+            label="Altman Z''-Score — bankruptcy/distress risk"
+            value={`${altman.z_score} · ${zoneLabel[altman.zone]}`}
+            subtext={altman.partial ? "Computed from partial balance-sheet data" : "Working capital, retained earnings, EBIT, and equity vs. assets/liabilities"}
+            color={zoneColor[altman.zone] || "var(--ink-3)"}
+          />
+        ) : (
+          <ForensicRow label="Altman Z''-Score" value="—" subtext={altman.reason} color="var(--ink-4)" />
+        )}
+
+        {beneish.available ? (
+          <ForensicRow
+            label="Beneish M-Score — earnings manipulation risk"
+            value={beneish.elevated_risk ? `${beneish.m_score} · Elevated` : `${beneish.m_score} · Low`}
+            subtext={beneish.partial ? `Computed from ${beneish.ratios_used}/8 available ratios` : "8 year-over-year accrual and margin ratios vs. Beneish's 1999 model"}
+            color={beneish.elevated_risk ? "var(--down)" : "var(--up)"}
+          />
+        ) : (
+          <ForensicRow label="Beneish M-Score" value="—" subtext={beneish.reason} color="var(--ink-4)" />
+        )}
+
+        <div style={{ marginTop: 12, fontSize: 11, color: "var(--ink-5)", lineHeight: 1.6 }}>
+          Standard academic distress and manipulation-risk formulas, computed from this company's own
+          filed financial statements. Not a prediction — a statistical flag worth investigating further.
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function FactorScoreCard({ factor }) {
+  if (!factor) return null;
+  const piotroski = factor.piotroski || {};
+  const magic = factor.magic_formula || {};
+  if (!piotroski.available && !magic.available) return null;
+
+  const bandColor = { strong: "var(--up)", moderate: "var(--warn)", weak: "var(--down)" };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.32 }}>
+      <div style={{ background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 8, padding: "16px 20px" }}>
+        <div style={{ fontSize: 11, letterSpacing: "0.12em", color: "var(--ink-4)", marginBottom: 4 }}>
+          FACTOR LENS — RULES-BASED, NOT DISCRETIONARY
+        </div>
+        <div style={{ fontSize: 11, color: "var(--ink-5)", marginBottom: 12 }}>
+          Independent of ORVE's DCF (which runs on your own assumptions) — a mechanical screen
+          with zero discretion, the opposite epistemic frame as a cross-check.
+        </div>
+
+        {piotroski.available ? (
+          <ForensicRow
+            label="Piotroski F-Score"
+            value={`${piotroski.score}/${piotroski.max_score} · ${piotroski.band}`}
+            subtext={piotroski.partial ? `Scaled from ${piotroski.max_score} of 9 signals` : "9 profitability, leverage, and efficiency signals vs. last year"}
+            color={bandColor[piotroski.band] || "var(--ink-3)"}
+          />
+        ) : (
+          <ForensicRow label="Piotroski F-Score" value="—" subtext={piotroski.reason} color="var(--ink-4)" />
+        )}
+
+        {magic.available ? (
+          <>
+            <ForensicRow
+              label="Earnings Yield (EBIT / Enterprise Value)"
+              value={`${(magic.earnings_yield * 100).toFixed(1)}%`}
+              color="var(--ink-2)"
+            />
+            {magic.return_on_capital != null && (
+              <ForensicRow
+                label="Return on Capital (Greenblatt)"
+                value={`${(magic.return_on_capital * 100).toFixed(1)}%`}
+                subtext={magic.note}
+                color="var(--ink-2)"
+              />
+            )}
+          </>
+        ) : (
+          <ForensicRow label="Magic Formula" value="—" subtext={magic.reason} color="var(--ink-4)" />
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
 function HealthCheck({ check, isLast }) {
   if (check.skipped) {
     return (
@@ -575,6 +688,12 @@ export default function Intelligence({ data, ticker }) {
           </div>
         </div>
       </motion.div>
+
+      {/* ── Forensic Accounting Score ───────────────────────────────── */}
+      <ForensicScoreCard forensic={data?.forensic} />
+
+      {/* ── Factor Lens (mechanical, rules-based — opposite frame to DCF) ── */}
+      <FactorScoreCard factor={data?.factor} />
 
       {/* ── Sector Context ───────────────────────────────────────── */}
       {intel.sector_context && intel.sector_context.n >= 3 && (

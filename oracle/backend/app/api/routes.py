@@ -370,6 +370,8 @@ def _run_analysis(ticker: str, weights: WeightsInput) -> dict:
     result["intelligence"] = _compute_intelligence(result, _screener_sr)
     result["delivery_signal"] = _compute_delivery_signal(stock.ticker)
     result["fd_benchmark"] = _compute_fd_benchmark(price, blended.base)
+    result["forensic"] = _compute_forensic(stock)
+    result["factor"] = _compute_factor(stock, is_financial_institution, _fx)
 
     # Record this score for forward-cohort tracking (idempotent per day, never raises).
     try:
@@ -392,6 +394,34 @@ def _compute_intelligence(analysis: dict, screener_result) -> dict:
     except Exception as _e:
         logger.warning("Intelligence scoring failed: %s", _e)
         return {"orve_score": None, "verdict": None, "pillars": {}, "financial_health": {}, "red_flags": [], "green_flags": []}
+
+
+def _compute_factor(stock, is_financial_institution: bool, fx: float) -> dict:
+    """Piotroski F-Score + Magic Formula — a mechanical, rules-based lens
+    alongside the discretionary DCF. Never raises — degrades to available=False."""
+    try:
+        from app.intelligence.factor_score import compute_factor_score
+        return compute_factor_score(stock, is_financial=is_financial_institution, fx=fx)
+    except Exception as _e:
+        logger.warning("Factor scoring failed: %s", _e)
+        return {
+            "piotroski": {"available": False, "reason": "Computation error"},
+            "magic_formula": {"available": False, "reason": "Computation error"},
+        }
+
+
+def _compute_forensic(stock) -> dict:
+    """Altman Z''-Score + Beneish M-Score, computed from statements already
+    fetched for this ticker. Never raises — degrades to available=False."""
+    try:
+        from app.intelligence.forensic_score import compute_forensic_score
+        return compute_forensic_score(stock)
+    except Exception as _e:
+        logger.warning("Forensic scoring failed: %s", _e)
+        return {
+            "altman_z": {"available": False, "reason": "Computation error"},
+            "beneish_m": {"available": False, "reason": "Computation error"},
+        }
 
 
 def _compute_delivery_signal(ticker: str) -> dict:
@@ -845,6 +875,19 @@ def peer_comparison(ticker: str):
         raise
     except Exception as exc:
         _raise_for_yf(exc)
+
+
+@router.get("/peers/{ticker}/similar")
+def similar_businesses(ticker: str, top_n: int = 5, cross_sector_only: bool = False):
+    """Fundamentals-similarity search — businesses with a close pillar-score
+    fingerprint (value/quality/moat/safety/growth), not just a shared sector
+    tag. Complements /peers/{ticker} rather than replacing it."""
+    from app.peers.similarity import find_similar_businesses
+    try:
+        return find_similar_businesses(ticker, top_n=top_n, cross_sector_only=cross_sector_only)
+    except Exception as exc:
+        logger.warning("Similarity search failed for %s: %s", ticker, exc)
+        return {"available": False, "reason": "Computation error"}
 
 
 @router.get("/earnings/{ticker}")
