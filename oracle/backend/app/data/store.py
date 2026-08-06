@@ -29,6 +29,7 @@ import logging
 import os
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeoutError
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -89,13 +90,112 @@ CREATE TABLE IF NOT EXISTS quote_cache (
 _SCHEMA_STATEMENTS = [s.strip() for s in _SCHEMA_DDL.split(";") if s.strip() and not s.strip().startswith("--")]
 
 
+_TURSO_QUERY_TIMEOUT_SECONDS = 30
+
+# Methods that do real network I/O against Turso — bounded below so a Turso-side
+# hang (a real, observed failure mode: multi-second TLS handshake timeouts hit
+# during today's bulk sync) degrades one request instead of blocking the whole
+# single-worker app for every user. libsql.connect()'s own `timeout` kwarg
+# governs local lock-wait semantics, not the underlying HTTP round-trip, so it
+# does not cover this — confirmed live in production: a hung Turso call inside
+# the delivery-signal path stalled the entire instance (including /health)
+# for minutes until a manual restart, well past the request's own deadline.
+_BOUNDED_METHODS = {"execute", "executemany", "executescript", "commit", "cursor", "close"}
+
+
+class _TimeoutBoundedCursor:
+    """Wraps a cursor so fetchone/fetchall/fetchmany are also bounded — the
+    actual network round-trip could land on either execute() or the fetch
+    call depending on whether the client buffers eagerly, so both sides need
+    the same guard rather than assuming one or the other."""
+
+    def __init__(self, cursor, pool: ThreadPoolExecutor, timeout_seconds: float):
+        self._cursor = cursor
+        self._pool = pool
+        self._timeout = timeout_seconds
+
+    def _bounded(self, fn, *args, **kwargs):
+        future = self._pool.submit(fn, *args, **kwargs)
+        try:
+            return future.result(timeout=self._timeout)
+        except _FutureTimeoutError as exc:
+            logger.error("Turso cursor call timed out after %ss (%s)", self._timeout, fn.__name__)
+            raise TimeoutError(f"Turso operation '{fn.__name__}' timed out after {self._timeout}s") from exc
+
+    def execute(self, *args, **kwargs):
+        return self._bounded(self._cursor.execute, *args, **kwargs)
+
+    def fetchone(self, *args, **kwargs):
+        return self._bounded(self._cursor.fetchone, *args, **kwargs)
+
+    def fetchall(self, *args, **kwargs):
+        return self._bounded(self._cursor.fetchall, *args, **kwargs)
+
+    def fetchmany(self, *args, **kwargs):
+        return self._bounded(self._cursor.fetchmany, *args, **kwargs)
+
+    def __iter__(self):
+        return iter(self._bounded(self._cursor.fetchall))
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+class _TimeoutBoundedConnection:
+    """Wraps a DB-API connection so the network-I/O-bearing methods run in a
+    single-worker pool with a hard timeout. Only used for the Turso branch —
+    local sqlite3 (dev/tests) is always fast and file-backed, no hang risk."""
+
+    def __init__(self, conn, timeout_seconds: float = _TURSO_QUERY_TIMEOUT_SECONDS):
+        self._conn = conn
+        self._timeout = timeout_seconds
+        self._pool = ThreadPoolExecutor(max_workers=1)
+
+    def _bounded(self, fn, *args, **kwargs):
+        future = self._pool.submit(fn, *args, **kwargs)
+        try:
+            return future.result(timeout=self._timeout)
+        except _FutureTimeoutError as exc:
+            logger.error("Turso call timed out after %ss (%s)", self._timeout, fn.__name__)
+            raise TimeoutError(f"Turso operation '{fn.__name__}' timed out after {self._timeout}s") from exc
+
+    def execute(self, *args, **kwargs):
+        raw_cursor = self._bounded(self._conn.execute, *args, **kwargs)
+        return _TimeoutBoundedCursor(raw_cursor, self._pool, self._timeout)
+
+    def executemany(self, *args, **kwargs):
+        return self._bounded(self._conn.executemany, *args, **kwargs)
+
+    def executescript(self, *args, **kwargs):
+        return self._bounded(self._conn.executescript, *args, **kwargs)
+
+    def commit(self, *args, **kwargs):
+        return self._bounded(self._conn.commit, *args, **kwargs)
+
+    def cursor(self, *args, **kwargs):
+        raw_cursor = self._bounded(self._conn.cursor, *args, **kwargs)
+        return _TimeoutBoundedCursor(raw_cursor, self._pool, self._timeout)
+
+    def close(self, *args, **kwargs):
+        try:
+            self._bounded(self._conn.close, *args, **kwargs)
+        finally:
+            self._pool.shutdown(wait=False)
+
+    def __getattr__(self, name):
+        # Anything not explicitly bounded above (e.g. attribute access,
+        # rollback) falls through to the real connection unchanged.
+        return getattr(self._conn, name)
+
+
 def _dbapi_connect():
     """Return a DB-API connection to the market-data store.
 
     Production (Turso): if TURSO_DATABASE_URL is set, connect to the hosted
     libSQL database — SQLite-compatible, so every execute/executemany/commit in
     this codebase works unchanged. The ingester (GitHub Actions) writes to it and
-    the Render app reads from it; neither keeps data on anyone's laptop.
+    the Render app reads from it; neither keeps data on anyone's laptop. Wrapped
+    in _TimeoutBoundedConnection so a Turso-side hang can't wedge the app.
 
     Dev / tests / no-env: a local sqlite3 file at market_data.db. This is the
     default and the only path exercised by the test suite.
@@ -106,7 +206,8 @@ def _dbapi_connect():
         import libsql  # provided by the `libsql` package; only needed in prod
         # Remote connection to the Turso primary. (Embedded-replica mode — a
         # synced local file for faster reads — is a later optimisation.)
-        return libsql.connect(database=url, auth_token=token)
+        raw_conn = libsql.connect(database=url, auth_token=token)
+        return _TimeoutBoundedConnection(raw_conn)
     _MARKET_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     return sqlite3.connect(str(_MARKET_DB_PATH))
 
