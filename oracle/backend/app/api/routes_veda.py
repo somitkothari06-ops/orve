@@ -722,6 +722,48 @@ def run_factor_backtest_endpoint(universe_limit: int = Query(80, ge=10, le=300))
     return payload
 
 
+@router.get("/delisting-history")
+def get_delisting_history():
+    """Serves the latest stored delisting/exit history run. See
+    app/intelligence/delisting_analysis.py for the honest scoping note —
+    this reports price trajectory before exit, not a merger/distress
+    classification (we don't have the corporate-actions data for that yet)."""
+    from app.db.models import VedaStoredReport
+    session = get_session()
+    try:
+        stored = (session.query(VedaStoredReport)
+                  .filter_by(report_type="delisting_history")
+                  .order_by(VedaStoredReport.generated_at.desc()).first())
+        if stored and stored.content:
+            return {**stored.content, "generated_at": stored.generated_at.isoformat()}
+        return {"available": False, "reason": "No run stored yet — trigger /delisting-history/run once."}
+    finally:
+        session.close()
+
+
+@router.post("/delisting-history/run")
+def run_delisting_history(limit: int = Query(500, ge=10, le=2000)):
+    """Scans our own price database for stocks that stopped trading and
+    stores the result. Cheap relative to factor-backtest (pure SQL, no
+    per-ticker network fetches) but still worth caching since it scans the
+    full eod_prices table."""
+    from app.db.models import VedaStoredReport
+    from app.intelligence.delisting_analysis import find_delisted_stocks
+    from dataclasses import asdict as _asdict
+
+    result = find_delisted_stocks(limit=limit)
+    payload = _asdict(result)
+    payload["stocks"] = [_asdict(s) for s in result.stocks]
+
+    session = get_session()
+    try:
+        session.add(VedaStoredReport(report_type="delisting_history", content=payload))
+        session.commit()
+    finally:
+        session.close()
+    return payload
+
+
 @router.get("/crisis")
 def list_crises():
     """The historical crisis windows the simulator can replay."""
