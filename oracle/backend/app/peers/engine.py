@@ -150,7 +150,7 @@ PEER_MAP: list[tuple[tuple[str, str], list[str]]] = [
         "JUBLFOOD.NS", "DEVYANI.NS", "SAPPHIRE.NS", "WESTLIFE.NS", "BARBEQUE.NS",
     ]),
     (("Consumer Cyclical", "travel services"), [
-        "IRCTC.NS", "THOMAS COOK.NS", "MAKEITMYTR.NS",
+        "IRCTC.NS", "THOMASCOOK.NS",
     ]),
     (("Consumer Cyclical", "internet retail"), [
         "NYKAA.NS", "CARTRADE.NS", "INDIAMART.NS",
@@ -237,7 +237,7 @@ PEER_MAP: list[tuple[tuple[str, str], list[str]]] = [
         "INDIGO.NS", "SPICEJET.NS",
     ]),
     (("Industrials", "marine shipping"), [
-        "ADANIPORTS.NS", "ESABINDIA.NS", "GE SHIPPING.NS", "SCI.NS",
+        "ADANIPORTS.NS", "ESABINDIA.NS", "GESHIP.NS", "SCI.NS",
     ]),
     (("Industrials", "engineering & construction"), [
         "LT.NS", "NCC.NS", "KEC.NS", "KALPATPOWR.NS", "THERMAX.NS",
@@ -392,15 +392,22 @@ def _in_mcap_band(subject_mcap: float | None, peer_mcap: float | None) -> bool:
 
 
 def _rank(subject_val, peer_vals: list, higher_is_better: bool) -> int | None:
-    """Rank subject among subject + peers. 1 = best. None if subject has no value."""
+    """Rank subject among subject + peers. 1 = best. None if subject has no value.
+
+    Standard "competition" ranking (ties share a rank, e.g. two names tied
+    for best both rank 1): counts values strictly better than the subject,
+    not distinct-value position. The previous `sorted(set(all_vals))` version
+    collapsed duplicate values before ranking, so a subject exactly tied with
+    several peers (common with rounded P/E, etc.) silently got a too-good
+    rank as if those peers didn't exist at that value."""
     all_vals = [v for v in [subject_val] + peer_vals if v is not None]
     if not all_vals or subject_val is None:
         return None
-    sorted_vals = sorted(set(all_vals), reverse=higher_is_better)
-    try:
-        return sorted_vals.index(subject_val) + 1
-    except ValueError:
-        return None
+    if higher_is_better:
+        better_count = sum(1 for v in all_vals if v > subject_val)
+    else:
+        better_count = sum(1 for v in all_vals if v < subject_val)
+    return better_count + 1
 
 
 def build_peer_comparison(ticker: str, subject_info: dict) -> dict:
