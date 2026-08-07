@@ -635,16 +635,31 @@ def get_top_picks(limit: int = Query(20, ge=1, le=100)):
 
 @router.post("/top-picks/run")
 def run_top_picks(top_n: int = Query(20, ge=1, le=100), universe_limit: int = Query(60, ge=1, le=500)):
-    """Run the full pick-card batch over the analysed universe and store it.
-    Heavy (one analysis per ticker) — meant for the nightly scheduler. Universe
-    defaults to tickers we've already scored, capped by universe_limit."""
+    """Run the full pick-card batch over a real market universe and store it.
+    Heavy (one analysis per ticker) — meant for the nightly scheduler.
+
+    Universe sourced from PeerUniverse (~1,500+ real NSE stocks, built for
+    peer comparison), ranked by market cap, NOT from OrveScoreSnapshot —
+    that table only contains tickers someone has already analysed, which is
+    a real chicken-and-egg bug: caught live when a manual run only ever
+    re-ranked the same handful of mega-caps already stress-tested that
+    session, all scoring AVOID, because the "universe" never actually
+    reached beyond what had already been looked at. Falls back to
+    OrveScoreSnapshot only if PeerUniverse isn't built yet.
+    """
     from app.db.models import OrveScoreSnapshot, VedaStoredReport
     from app.intelligence.top_picks import run_batch
     from app.veda.quality_gate import run_quality_gate
+    from app.peers.universe import PeerUniverse
 
     session = get_session()
     try:
-        universe = [t[0] for t in session.query(OrveScoreSnapshot.ticker).distinct()][:universe_limit]
+        universe = [t[0] for t in
+                    session.query(PeerUniverse.ticker)
+                    .order_by(PeerUniverse.market_cap.desc())
+                    .limit(universe_limit).all()]
+        if not universe:
+            universe = [t[0] for t in session.query(OrveScoreSnapshot.ticker).distinct()][:universe_limit]
     finally:
         session.close()
 
