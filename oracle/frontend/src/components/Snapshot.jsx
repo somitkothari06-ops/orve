@@ -441,6 +441,77 @@ const TONE_COLOR = {
   green: "var(--up)", red: "var(--down)", warn: "var(--amber, #e8a13a)", neutral: "var(--ink-4)",
 };
 
+// Peek strip for the two intelligence signals not otherwise shown on Snapshot
+// (forensic accounting score, factor lens) — deliberately just a number + one
+// line, clicking through to the Intelligence tab for the full breakdown.
+// Delivery signal and FD-beater already have their own full cards in
+// OwnDataSignals below, so they're not duplicated here.
+function QualitySignalsPeek({ data }) {
+  const altman = data.forensic?.altman_z;
+  const beneish = data.forensic?.beneish_m;
+  const piotroski = data.factor?.piotroski;
+  const hasForensic = altman?.available || beneish?.available;
+  const hasFactor = piotroski?.available;
+  if (!hasForensic && !hasFactor) return null;
+
+  const zoneColor = { safe: "var(--up)", grey: "var(--warn)", distress: "var(--down)" };
+  const bandColor = { strong: "var(--up)", moderate: "var(--warn)", weak: "var(--down)" };
+
+  function goTo() {
+    window.dispatchEvent(new CustomEvent("orve:switch-tab", { detail: "Intelligence" }));
+  }
+
+  return (
+    <ParallaxSection className="machina-rim glass-panel" speed={0.1} style={{ gridArea: "quality", padding: 20 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+        <div className="eyebrow">Quality signals</div>
+        <span onClick={goTo} style={{ fontSize: 11, color: "var(--ink-4)", cursor: "pointer", textDecoration: "underline" }}>
+          Full breakdown →
+        </span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div onClick={goTo}
+          style={{ borderLeft: `2px solid ${hasForensic ? (zoneColor[altman?.zone] || "var(--line)") : "var(--line)"}`,
+            paddingLeft: 12, cursor: "pointer" }}>
+          <div className="eyebrow" style={{ marginBottom: 4 }}>Accounting quality</div>
+          {hasForensic ? (
+            <>
+              <div style={{ fontSize: 14, fontWeight: 600, color: zoneColor[altman?.zone] || "var(--ink)", marginBottom: 4 }}>
+                {altman?.available ? `Z''-Score ${altman.z_score} · ${altman.zone}` : "Z-Score unavailable"}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>
+                {beneish?.available
+                  ? (beneish.elevated_risk ? "Elevated earnings-manipulation risk flagged" : "No elevated manipulation risk (Beneish M-Score)")
+                  : "Distress-risk read from balance sheet, financials"}
+              </p>
+            </>
+          ) : (
+            <p style={{ fontSize: 12, color: "var(--ink-4)", margin: 0 }}>Not enough statement data yet.</p>
+          )}
+        </div>
+
+        <div onClick={goTo}
+          style={{ borderLeft: `2px solid ${hasFactor ? (bandColor[piotroski?.band] || "var(--line)") : "var(--line)"}`,
+            paddingLeft: 12, cursor: "pointer" }}>
+          <div className="eyebrow" style={{ marginBottom: 4 }}>Factor lens</div>
+          {hasFactor ? (
+            <>
+              <div style={{ fontSize: 14, fontWeight: 600, color: bandColor[piotroski.band] || "var(--ink)", marginBottom: 4 }}>
+                Piotroski {piotroski.score}/{piotroski.max_score} · {piotroski.band}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--ink-3)", lineHeight: 1.5, margin: 0 }}>
+                A mechanical, rules-based read — independent of the DCF above.
+              </p>
+            </>
+          ) : (
+            <p style={{ fontSize: 12, color: "var(--ink-4)", margin: 0 }}>Not enough statement data yet.</p>
+          )}
+        </div>
+      </div>
+    </ParallaxSection>
+  );
+}
+
 function OwnDataSignals({ data, cs }) {
   const dsig = data.delivery_signal;
   const fd = data.fd_benchmark;
@@ -675,6 +746,7 @@ export default function Snapshot({ data, onSeeDetails }) {
       </ParallaxSection>
 
       <OwnDataSignals data={data} cs={cs} />
+      <QualitySignalsPeek data={data} />
 
       <motion.div className="glass-panel" style={{ gridArea: "feed", padding: 20 }}
         initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}

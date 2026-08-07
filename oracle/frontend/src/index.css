@@ -338,6 +338,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
     "valuation signals"
     "rationale cone"
     "own own"
+    "quality quality"
     "feed feed"
     "stats stats";
   gap: 16px;
@@ -346,7 +347,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 @media (max-width: 1024px) {
   .snapshot-grid {
     grid-template-columns: 1fr;
-    grid-template-areas: "valuation" "signals" "rationale" "cone" "own" "feed" "stats";
+    grid-template-areas: "valuation" "signals" "rationale" "cone" "own" "quality" "feed" "stats";
   }
   .top-nav-links { display: none; }
   .stock-header { flex-direction: column; align-items: flex-start; }
