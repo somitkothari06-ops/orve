@@ -223,6 +223,26 @@ export async function vedaRemoveHolding(ticker) {
     return data;
 }
 
+// ─── Price alerts ────────────────────────────────────────────────────────────
+// Routed through the shared `client` (not raw fetch) so the request interceptor
+// attaches the real auth token — these endpoints now require it server-side.
+// A prior version used raw fetch() here, which never got the token and started
+// failing with 401 the moment the backend's auth requirement shipped.
+export async function getAlerts() {
+    const { data } = await client.get("/alerts", { params: { user_id: getUserId() } });
+    return data;
+}
+export async function createAlertApi(ticker, targetPrice, direction, note) {
+    const { data } = await client.post("/alerts", { ticker, target_price: targetPrice, direction, note, user_id: getUserId() });
+    return data;
+}
+export async function deleteAlertApi(id) {
+    await client.delete(`/alerts/${id}`, { params: { user_id: getUserId() } });
+}
+export async function markAlertSeenApi(id) {
+    await client.post(`/alerts/${id}/seen`, null, { params: { user_id: getUserId() } });
+}
+
 // ─── Phase 5: Quality gate ────────────────────────────────────────
 export async function vedaQualityGate(ticker) {
     const { data } = await client.get(`/veda/quality-gate/${ticker}`);

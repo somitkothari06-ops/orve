@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Plus, Trash2, RefreshCw, IndianRupee, ShieldAlert } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
-import { listCrises, simulateCrisis, vedaGetPortfolioRisk } from "../api";
+import { listCrises, simulateCrisis, vedaGetPortfolioRisk, vedaGetPortfolio } from "../api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 const LS_KEY = "orve_portfolio";
@@ -229,8 +229,7 @@ export default function Portfolio({ onNavigate }) {
   // Fetch portfolio intelligence from VEDA backend (separate from local portfolio)
   useEffect(() => {
     let alive = true;
-    fetch(`${API_BASE}/veda/portfolio`)
-      .then(r => r.ok ? r.json() : null)
+    vedaGetPortfolio()
       .then(d => { if (alive && d?.intelligence) setVedaIntel(d.intelligence); })
       .catch(() => {});
     vedaGetPortfolioRisk()

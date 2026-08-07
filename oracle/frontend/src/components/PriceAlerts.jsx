@@ -1,31 +1,28 @@
 import { useEffect, useState, useCallback } from "react";
 import { Bell, Plus, Trash2, CheckCircle, Clock, ArrowUp, ArrowDown, X, Brain } from "lucide-react";
 import { motion, AnimatePresence } from "./motion";
-import { getUserId } from "../api";
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
+import { getAlerts, createAlertApi, deleteAlertApi, markAlertSeenApi } from "../api";
 
 // ── API helpers ───────────────────────────────────────────────────────────────
-// BUG-030: every alert call carries the per-browser user_id so alerts are isolated.
+// Routed through api.js's shared axios client (not raw fetch) so the request
+// interceptor attaches the real auth token — these endpoints require it
+// server-side. Raw fetch() here never got the token and started 401ing the
+// moment that requirement shipped.
 async function fetchAlerts() {
-  const r = await fetch(`${API_BASE}/alerts?user_id=${encodeURIComponent(getUserId())}`);
-  if (!r.ok) throw new Error("Failed to fetch alerts");
-  return r.json();
+  return getAlerts();
 }
 async function createAlert(ticker, targetPrice, direction, note) {
-  const r = await fetch(`${API_BASE}/alerts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ticker, target_price: targetPrice, direction, note, user_id: getUserId() }),
-  });
-  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || "Failed to create alert"); }
-  return r.json();
+  try {
+    return await createAlertApi(ticker, targetPrice, direction, note);
+  } catch (e) {
+    throw new Error(e?.response?.data?.detail || e.message || "Failed to create alert");
+  }
 }
 async function deleteAlert(id) {
-  await fetch(`${API_BASE}/alerts/${id}?user_id=${encodeURIComponent(getUserId())}`, { method: "DELETE" });
+  await deleteAlertApi(id);
 }
 async function markSeen(id) {
-  await fetch(`${API_BASE}/alerts/${id}/seen?user_id=${encodeURIComponent(getUserId())}`, { method: "POST" });
+  await markAlertSeenApi(id);
 }
 
 // ── Toast notification ────────────────────────────────────────────────────────
