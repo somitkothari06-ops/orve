@@ -18,6 +18,7 @@ lxml
 apscheduler
 pymupdf
 pdfminer.six
+pyjwt
 
 # Hosted market-data DB (Turso / libSQL) — only used when TURSO_DATABASE_URL is set
 libsql

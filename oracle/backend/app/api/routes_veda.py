@@ -12,8 +12,9 @@ import threading
 from datetime import datetime, timezone
 from dataclasses import asdict
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.auth import require_user
 from app.api.schemas import WeightsInput
 from app.api.routes import _run_analysis
 from app.db.models import (
@@ -60,7 +61,7 @@ DEFAULT_USER_ID = "default"
 
 
 @router.get("/universe")
-def list_universe(user_id: str = Query(default=DEFAULT_USER_ID)):
+def list_universe(user_id: str = Depends(require_user)):
     """All stocks in the user's VEDA research universe."""
     session = get_session()
     try:
@@ -80,7 +81,7 @@ def list_universe(user_id: str = Query(default=DEFAULT_USER_ID)):
 
 @router.post("/universe")
 def add_to_universe(
-    user_id: str = Query(default=DEFAULT_USER_ID),
+    user_id: str = Depends(require_user),
     ticker: str = Query(...),
     company_name: str = Query(None),
     sector: str = Query(None),
@@ -109,7 +110,7 @@ def add_to_universe(
 
 
 @router.delete("/universe/{ticker}")
-def remove_from_universe(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+def remove_from_universe(ticker: str, user_id: str = Depends(require_user)):
     """Soft-delete a stock from the user's universe (sets is_active=0)."""
     session = get_session()
     try:
@@ -125,7 +126,7 @@ def remove_from_universe(ticker: str, user_id: str = Query(default=DEFAULT_USER_
 # ─── Batch analysis ───────────────────────────────────────────────────
 
 @router.post("/analyze")
-def trigger_batch_analysis(user_id: str = Query(default=DEFAULT_USER_ID)):
+def trigger_batch_analysis(user_id: str = Depends(require_user)):
     """Run ORACLE analysis on all active stocks in the user's universe. Returns a
     run_id immediately — the analysis runs in the background. Poll
     /api/veda/status/{run_id} for completion."""
@@ -165,7 +166,7 @@ def batch_status(run_id: str):
 
 
 @router.post("/analyze/one/{ticker}")
-def analyze_one_stock(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+def analyze_one_stock(ticker: str, user_id: str = Depends(require_user)):
     """Run ORACLE analysis on one stock immediately and save to latest run."""
     session = get_session()
     try:
@@ -352,7 +353,7 @@ def add_catalyst(
 # ─── Portfolio holdings ────────────────────────────────────────────────
 
 @router.get("/portfolio")
-def portfolio_summary(run_id: str = Query(None), user_id: str = Query(default=DEFAULT_USER_ID)):
+def portfolio_summary(run_id: str = Query(None), user_id: str = Depends(require_user)):
     """Aggregate portfolio holdings with current ranking data."""
     session = get_session()
     try:
@@ -513,7 +514,7 @@ def portfolio_summary(run_id: str = Query(None), user_id: str = Query(default=DE
 
 
 @router.get("/portfolio/risk")
-def portfolio_risk(run_id: str = Query(None), user_id: str = Query(default=DEFAULT_USER_ID),
+def portfolio_risk(run_id: str = Query(None), user_id: str = Depends(require_user),
                     period: str = Query("1y")):
     """Correlation-aware risk decomposition — each position's share of
     portfolio VARIANCE, not just its share of capital. Complements the
@@ -563,7 +564,7 @@ def add_holding(
     shares: float = Query(...),
     avg_cost_per_share: float = Query(None),
     notes: str = Query(None),
-    user_id: str = Query(default=DEFAULT_USER_ID),
+    user_id: str = Depends(require_user),
 ):
     """Add or update a portfolio holding. Upserts on (user_id, ticker)."""
     session = get_session()
@@ -676,7 +677,7 @@ def list_crises():
 
 
 @router.get("/crisis/{crisis_key}")
-def simulate_crisis_endpoint(crisis_key: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+def simulate_crisis_endpoint(crisis_key: str, user_id: str = Depends(require_user)):
     """Replay this user's veda portfolio through a historical crisis."""
     from app.intelligence.crisis import simulate_for, CrisisResult
     session = get_session()
@@ -706,7 +707,7 @@ def simulate_crisis_with_holdings(crisis_key: str, body: dict):
 
 
 @router.delete("/portfolio/holdings/{ticker}")
-def remove_holding(ticker: str, user_id: str = Query(default=DEFAULT_USER_ID)):
+def remove_holding(ticker: str, user_id: str = Depends(require_user)):
     """Remove a portfolio holding."""
     session = get_session()
     try:

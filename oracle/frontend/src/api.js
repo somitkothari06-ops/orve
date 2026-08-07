@@ -1,4 +1,5 @@
 import axios from "axios";
+import { supabase } from "./lib/supabase";
 // Same-origin "/api" by default: in production the FastAPI backend serves both
 // the built frontend and the API from one URL (no CORS). In local dev, Vite
 // proxies "/api" to the backend on :8000 (see vite.config.js). Override with
@@ -9,6 +10,24 @@ const client = axios.create({
     // cold-start. A 30s timeout killed the first request every morning, leaving
     // the UI stuck on the skeleton until a manual reload hit the warm instance.
     timeout: 65000,
+});
+
+// Attach the real Supabase session token to every request. The backend
+// verifies this server-side and derives the authoritative user id from it —
+// the client-supplied `user_id` query param (still sent for backward compat
+// on unmigrated endpoints) is no longer trusted on its own for personal data.
+// getSession() reads the cached local session (no network call), so this
+// doesn't add latency to normal requests.
+client.interceptors.request.use(async (config) => {
+    try {
+        const { data } = await supabase.auth.getSession();
+        const token = data?.session?.access_token;
+        if (token) config.headers.Authorization = `Bearer ${token}`;
+    } catch {
+        // Not signed in / session unavailable — request proceeds unauthenticated
+        // and the backend rejects it on endpoints that require a verified user.
+    }
+    return config;
 });
 
 // Auto-retry on 429 (Yahoo Finance rate-limit) with exponential backoff.
