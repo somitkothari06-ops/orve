@@ -90,7 +90,15 @@ def build_dcf_assumptions(
         market_cap = stock.info.get("marketCap")
         price = latest_price(stock)
         if market_cap and price:
-            shares_outstanding = market_cap / price / fx
+            # Both marketCap and price are already in price-currency (from
+            # stock.info) — no fx conversion belongs here. fx converts
+            # financial-STATEMENT-currency figures (FCF, debt, cash below)
+            # into price-currency; applying it here silently distorted the
+            # share count whenever price and statement currency differ
+            # (e.g. INR price / USD financials), understating shares by
+            # a factor of fx and inflating DCF fair value per share by the
+            # same factor. Caught in a math audit, not from a user report.
+            shares_outstanding = market_cap / price
         else:
             raise ValueError(f"No shares outstanding figure available for {stock.ticker!r}")
 
