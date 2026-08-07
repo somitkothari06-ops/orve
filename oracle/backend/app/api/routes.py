@@ -6,7 +6,9 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.auth import require_user
 
 # Multi-user isolation (BUG-030): every per-user table is keyed by this id,
 # which the frontend passes (a UUID stored in localStorage). "default" is the
@@ -1057,7 +1059,7 @@ def create_alert(body: dict):
 
 
 @router.get("/alerts")
-def list_alerts(user_id: str = Query(default=DEFAULT_USER_ID)):
+def list_alerts(user_id: str = Depends(require_user)):
     """Return this user's alerts (triggered and pending), newest first."""
     session = get_session()
     try:
@@ -1070,7 +1072,7 @@ def list_alerts(user_id: str = Query(default=DEFAULT_USER_ID)):
 
 
 @router.delete("/alerts/{alert_id}")
-def delete_alert(alert_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+def delete_alert(alert_id: int, user_id: str = Depends(require_user)):
     """Delete one of this user's alerts by ID."""
     session = get_session()
     try:
@@ -1085,7 +1087,7 @@ def delete_alert(alert_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
 
 
 @router.post("/alerts/{alert_id}/seen")
-def mark_alert_seen(alert_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+def mark_alert_seen(alert_id: int, user_id: str = Depends(require_user)):
     """Mark one of this user's triggered alerts as seen."""
     session = get_session()
     try:
@@ -1232,7 +1234,7 @@ class DecisionLogCreate(BaseModel):
 
 
 @router.get("/journal")
-def list_journal(user_id: str = Query(default=DEFAULT_USER_ID)):
+def list_journal(user_id: str = Depends(require_user)):
     """Return this user's decision log entries, newest first, with current return."""
     from app.db.models import DecisionLog, OrveScoreSnapshot
     session = get_session()
@@ -1300,7 +1302,7 @@ def list_journal(user_id: str = Query(default=DEFAULT_USER_ID)):
 
 
 @router.get("/morning-brief")
-def morning_brief(user_id: str = Query(default=DEFAULT_USER_ID), max_items: int = Query(5, ge=1, le=10)):
+def morning_brief(user_id: str = Depends(require_user), max_items: int = Query(5, ge=1, le=10)):
     """What changed overnight in this user's tracked stocks."""
     from app.intelligence.morning_brief import brief_for
     try:
@@ -1312,7 +1314,7 @@ def morning_brief(user_id: str = Query(default=DEFAULT_USER_ID), max_items: int 
 
 
 @router.get("/journal/scorecard")
-def journal_scorecard(user_id: str = Query(default=DEFAULT_USER_ID)):
+def journal_scorecard(user_id: str = Depends(require_user)):
     """You-vs-the-model: grade this user's overrides of the model in hindsight."""
     from app.db.models import DecisionLog, OrveScoreSnapshot
     from app.intelligence.scorecard import compute_scorecard
@@ -1338,13 +1340,13 @@ def journal_scorecard(user_id: str = Query(default=DEFAULT_USER_ID)):
 
 
 @router.post("/journal")
-def create_journal_entry(body: DecisionLogCreate):
+def create_journal_entry(body: DecisionLogCreate, user_id: str = Depends(require_user)):
     """Log a new investment decision."""
     from app.db.models import DecisionLog
     session = get_session()
     try:
         entry = DecisionLog(
-            user_id=body.user_id or DEFAULT_USER_ID,
+            user_id=user_id,
             ticker=body.ticker.upper(),
             company_name=body.company_name,
             action=body.action.upper(),
@@ -1368,7 +1370,7 @@ def create_journal_entry(body: DecisionLogCreate):
 
 
 @router.delete("/journal/{entry_id}")
-def delete_journal_entry(entry_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+def delete_journal_entry(entry_id: int, user_id: str = Depends(require_user)):
     from app.db.models import DecisionLog
     session = get_session()
     try:
@@ -1382,7 +1384,7 @@ def delete_journal_entry(entry_id: int, user_id: str = Query(default=DEFAULT_USE
 
 
 @router.post("/journal/{entry_id}/review")
-def mark_journal_reviewed(entry_id: int, user_id: str = Query(default=DEFAULT_USER_ID)):
+def mark_journal_reviewed(entry_id: int, user_id: str = Depends(require_user)):
     from app.db.models import DecisionLog
     session = get_session()
     try:
@@ -1464,7 +1466,7 @@ def compute_position_sizing(body: PositionSizingRequest):
 # ---------------------------------------------------------------------------
 
 @router.get("/anti-portfolio")
-def anti_portfolio(user_id: str = Query(default=DEFAULT_USER_ID)):
+def anti_portfolio(user_id: str = Depends(require_user)):
     """Stocks you analysed but never logged a decision for — tracked anyway.
     Shows what you passed on and what it returned since you first looked."""
     from app.db.models import DecisionLog, OrveScoreSnapshot
