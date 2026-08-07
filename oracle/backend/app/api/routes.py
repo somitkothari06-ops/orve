@@ -1397,6 +1397,23 @@ def mark_journal_reviewed(entry_id: int, user_id: str = Depends(require_user)):
         session.close()
 
 
+@router.get("/journal/{entry_id}/compare")
+def compare_journal_entry(entry_id: int, user_id: str = Depends(require_user)):
+    """On the day you logged this decision, what was the best-scoring
+    alternative in the same sector, and how did it actually do? See
+    app/intelligence/comparative_journal.py for the honest scoping note —
+    this only works for decisions that fall within the nightly scoring
+    batch's coverage window, and degrades clearly (not silently) otherwise."""
+    from app.intelligence.comparative_journal import compare_decision_to_best_alternative
+    from dataclasses import asdict
+    try:
+        result = compare_decision_to_best_alternative(entry_id, user_id)
+        return asdict(result)
+    except Exception as exc:
+        logger.warning("compare_journal_entry failed for %s: %s", entry_id, exc)
+        return {"available": False, "reason": "Computation error"}
+
+
 # ---------------------------------------------------------------------------
 # Position Sizing
 # ---------------------------------------------------------------------------
