@@ -668,6 +668,60 @@ def run_top_picks(top_n: int = Query(20, ge=1, le=100), universe_limit: int = Qu
     return result
 
 
+@router.get("/factor-backtest")
+def get_factor_backtest():
+    """Serves the latest stored Factor Lens Backtest run. See
+    app/intelligence/factor_backtest.py for full methodology/scoping notes —
+    each run takes minutes (one full statement + price fetch per ticker),
+    so this always serves a cached result rather than computing on request."""
+    from app.db.models import VedaStoredReport
+    session = get_session()
+    try:
+        stored = (session.query(VedaStoredReport)
+                  .filter_by(report_type="factor_backtest")
+                  .order_by(VedaStoredReport.generated_at.desc()).first())
+        if stored and stored.content:
+            return {**stored.content, "generated_at": stored.generated_at.isoformat()}
+        return {"available": False, "reason": "No backtest run stored yet — trigger /factor-backtest/run once."}
+    finally:
+        session.close()
+
+
+@router.post("/factor-backtest/run")
+def run_factor_backtest_endpoint(universe_limit: int = Query(80, ge=10, le=300)):
+    """Runs the Factor Lens Backtest over the peer universe and stores the
+    result. Heavy — meant for a periodic scheduler job or a manual trigger,
+    not a per-page-load call (each ticker needs a full statement + max-period
+    price fetch, ~minutes total for a real universe size)."""
+    from app.db.models import PeerUniverse, VedaStoredReport
+    from app.intelligence.factor_backtest import run_factor_backtest
+    from dataclasses import asdict as _asdict
+
+    session = get_session()
+    try:
+        tickers = [t[0] for t in
+                   session.query(PeerUniverse.ticker)
+                   .order_by(PeerUniverse.market_cap.desc())
+                   .limit(universe_limit).all()]
+    finally:
+        session.close()
+
+    if not tickers:
+        return {"available": False, "reason": "Peer universe not built yet — check /peers/universe/status."}
+
+    result = run_factor_backtest(tickers)
+    payload = _asdict(result)
+    payload["quintiles"] = [_asdict(q) for q in result.quintiles]
+
+    session = get_session()
+    try:
+        session.add(VedaStoredReport(report_type="factor_backtest", content=payload))
+        session.commit()
+    finally:
+        session.close()
+    return payload
+
+
 @router.get("/crisis")
 def list_crises():
     """The historical crisis windows the simulator can replay."""
