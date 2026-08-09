@@ -20,8 +20,17 @@ def historical_pe_series(price_history: pd.DataFrame, trailing_eps: float) -> pd
     """Approximate historical P/E using current trailing EPS against
     historical closes. A true historical-EPS series would need quarterly
     fundamentals not exposed simply by yfinance; this is a reasonable
-    Phase 1 proxy and is labelled as such in the UI."""
-    if not trailing_eps:
+    Phase 1 proxy and is labelled as such in the UI.
+
+    Requires trailing_eps > 0: a negative current EPS (e.g. a recent
+    exceptional-charge or loss quarter) applied backward across years of
+    positive prices produces an entirely negative "P/E" series whose mean
+    is a nonsensical number like -91.7x — caught live on CROMPTON.NS, whose
+    trailing EPS was -3.75 at the time. When current earnings are negative
+    or zero, this proxy has no valid interpretation and should say so
+    (empty series -> pe_historical_avg stays None) rather than show a
+    number that reads as real."""
+    if not trailing_eps or trailing_eps <= 0:
         return pd.Series(dtype=float)
     return price_history["Close"] / trailing_eps
 
