@@ -667,10 +667,13 @@ def run_top_picks(top_n: int = Query(20, ge=1, le=100), universe_limit: int = Qu
         return {"picks": [], "considered": 0, "note": "No analysed tickers yet to build a universe from."}
 
     def _quality(t):
+        # Returns the full QualityGateResult (not just .passed) — run_batch
+        # now uses this as an informational badge on each card, not a hard
+        # pre-filter, so the result's .passed/.failing_checks need to survive.
         try:
-            return run_quality_gate(t).passed
+            return run_quality_gate(t)
         except Exception:
-            return True  # don't let a gate error drop an otherwise good stock
+            return None  # don't let a gate error drop an otherwise good stock
 
     result = run_batch(universe, lambda t: _run_analysis(t, WeightsInput()), _quality, top_n=top_n)
 

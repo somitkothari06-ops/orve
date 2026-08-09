@@ -121,8 +121,18 @@ def run_batch(universe: list[str], analyze_fn, quality_fn=None, top_n: int = 20)
     """Score a universe into ranked pick cards.
 
     analyze_fn(ticker) -> full /analyze dict (may raise; skipped on failure).
-    quality_fn(ticker) -> truthy if the stock passes the quality gate (optional;
-    when given, only survivors are scored). Returns a run summary dict.
+    quality_fn(ticker) -> the strict Sovrenn-style quality gate result
+    (something with .passed and .checks), used as a trust BADGE attached to
+    every card, not a hard pre-filter. Every stock in the universe still
+    gets analysed and ranked by ORVE score regardless of gate result.
+
+    This was a real bug, not a design choice: quality_fn used to SKIP a
+    stock entirely (never even scoring it) if it failed the gate. That gate
+    requires every one of 6 strict checks simultaneously (ROCE, D/E, growth,
+    listing age, etc.) — live testing a 100-stock real-market universe
+    returned ZERO passes, meaning Top Picks could structurally never
+    surface a single result no matter how good the underlying ORVE scores
+    were. Now the gate is informational: shown per-card, never exclusionary.
     """
     considered = 0
     gate_failed = 0
@@ -131,13 +141,24 @@ def run_batch(universe: list[str], analyze_fn, quality_fn=None, top_n: int = 20)
 
     for ticker in universe:
         considered += 1
+        gate_result = None
+        if quality_fn is not None:
+            try:
+                gate_result = quality_fn(ticker)
+                if gate_result is not None and not getattr(gate_result, "passed", True):
+                    gate_failed += 1
+            except Exception:
+                gate_result = None
         try:
-            if quality_fn is not None and not quality_fn(ticker):
-                gate_failed += 1
-                continue
             analysis = analyze_fn(ticker)
             card = build_pick_card(analysis)
             if card is not None:
+                if gate_result is not None:
+                    card["quality_gate_passed"] = getattr(gate_result, "passed", None)
+                    failing = getattr(gate_result, "failing_checks", None)
+                    card["quality_gate_note"] = (
+                        f"Strict screen: {len(failing)} check(s) missed" if failing else "Strict screen: passed"
+                    ) if gate_result is not None else None
                 cards.append(card)
         except Exception:
             errored += 1

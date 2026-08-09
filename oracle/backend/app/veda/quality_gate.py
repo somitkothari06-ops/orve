@@ -168,5 +168,14 @@ def run_quality_gate(ticker: str) -> QualityGateResult:
 
     result.checks = checks
     failing = result.failing_checks
-    result.passed = len(failing) == 0
+    # Graduated, not all-or-nothing: pass if at most 1 of the checks that
+    # actually had data available (not "skipped — data unavailable") failed.
+    # Caught live: requiring EVERY one of 6 strict checks simultaneously
+    # (ROCE >=15% for 3/5 years AND D/E <=1.0 AND positive revenue+profit
+    # CAGR AND 5+ years listed) returned zero passes across a 100-stock
+    # real-market sample — an all-or-nothing bar this strict makes "Top
+    # Picks" structurally unable to ever show a result, which defeats the
+    # feature regardless of how principled each individual threshold is.
+    applicable_failing = [c for c in failing if c.data_available]
+    result.passed = len(applicable_failing) <= 1
     return result
