@@ -324,6 +324,11 @@ export async function getShareholding(ticker) {
     return data;
 }
 
+export async function getEarningsTracker(ticker) {
+    const { data } = await client.get(`/earnings/${ticker}`);
+    return data;
+}
+
 export async function resetSettings(ticker) {
     await client.delete(`/settings/${ticker}`);
 }

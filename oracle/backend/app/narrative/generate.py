@@ -75,9 +75,16 @@ the methodology section of a formal investment dossier. Your audience: a portfol
 who will challenge every assumption. Be precise, be direct, and earn their conviction.
 
 Hard rule: every number in your output MUST come from the "Computed numbers" section. \
-Never calculate, estimate, derive, or invent any figure. Copy values exactly. \
+Never calculate, estimate, derive, or invent any figure — including differences, gaps, or \
+sums between two provided numbers. If the gap isn't already a field, describe it in words \
+("well above", "modestly below") instead of computing it yourself. Copy values exactly. \
 If you include ANY number not found in the provided set, you are HALLUCINATING. \
 This will be detected. Omit rather than invent.
+
+Hard rule: if a "valuation_verdict" field is present, it is the authoritative, pre-computed \
+direction (OVERVALUED or UNDERVALUED) and magnitude. Your narrative must never state or imply \
+the opposite direction — e.g. never call it a "mispricing opportunity" or "undervalued" when \
+valuation_verdict says OVERVALUED. Every other sentence must be consistent with it.
 
 Write three sections with these exact markdown headers:
 

@@ -1,6 +1,6 @@
 import { useRef, useState, useMemo, useEffect } from "react";
 import { Brain, Sparkles, ChevronRight, Activity, Shield, DollarSign, Zap } from "lucide-react";
-import { getNarrative, vedaListCatalysts, getShareholding, getQuote } from "../api";
+import { getNarrative, vedaListCatalysts, getShareholding, getQuote, getEarningsTracker } from "../api";
 import { fmtNum, fmtPct, fmtCrore } from "../format";
 import { ConfidenceBadge } from "./Intelligence";
 import { renderMarkdownBlocks, GuardBadge } from "./ui";
@@ -108,6 +108,31 @@ function computeSignals(data) {
     { key: "Quality", status: quality, label: qualityLabel, icon: Shield },
     { key: "Risk", status: risk, label: riskLabel, icon: Activity },
   ];
+}
+
+// ORVE prices only what today's reported financials support; brokerage
+// consensus usually bakes in a forward story (margin expansion, re-rating,
+// management guidance) that ORVE deliberately doesn't assume. When the two
+// disagree, say so plainly instead of leaving the user to wonder why.
+function streetVsOrvePoint(data, analystView) {
+  if (!analystView || !analystView.consensus) return null;
+  const verdict = data.intelligence?.verdict;
+  if (!verdict) return null;
+  const streetBullish = /buy/i.test(analystView.consensus);
+  const streetBearish = /sell/i.test(analystView.consensus);
+  const orveBullish = verdict === "BUY";
+  const orveBearish = verdict === "AVOID";
+  const targetPct = analystView.price_targets?.upside_pct;
+  const targetStr = targetPct != null
+    ? ` (mean target implies ${fmtPct(Math.abs(targetPct))} ${targetPct >= 0 ? "upside" : "downside"})`
+    : "";
+  if ((streetBullish && orveBearish) || (streetBearish && orveBullish)) {
+    return `Street consensus is "${analystView.consensus}"${targetStr} — that usually prices in forward growth or a re-rating the market expects, not just today's numbers. ORVE's ${verdict} reflects only what the reported financials support right now.`;
+  }
+  if ((streetBullish && orveBullish) || (streetBearish && orveBearish)) {
+    return `Street consensus ("${analystView.consensus}"${targetStr}) points the same direction as ORVE's ${verdict} call here.`;
+  }
+  return null;
 }
 
 function computeRationale(data) {
@@ -573,8 +598,13 @@ export default function Snapshot({ data, onSeeDetails }) {
   const [catalysts, setCatalysts] = useState([]);
   const [ownership, setOwnership] = useState(null);
   const [quote, setQuote] = useState(null);
+  const [analystView, setAnalystView] = useState(null);
   const signals = useMemo(() => computeSignals(data), [data]);
-  const rationale = useMemo(() => computeRationale(data), [data]);
+  const baseRationale = useMemo(() => computeRationale(data), [data]);
+  const rationale = useMemo(() => {
+    const street = streetVsOrvePoint(data, analystView);
+    return street ? [...baseRationale, street] : baseRationale;
+  }, [baseRationale, data, analystView]);
   const shortName = data.company_name?.split(" ")[0] ?? data.ticker;
   const upside = data.blended?.upside_pct_base ?? 0;
   const isUp = upside > 0;
@@ -583,6 +613,11 @@ export default function Snapshot({ data, onSeeDetails }) {
   useEffect(() => {
     if (!data.ticker) return;
     vedaListCatalysts(data.ticker).then((res) => setCatalysts(res.catalysts || [])).catch(() => {});
+  }, [data.ticker]);
+
+  useEffect(() => {
+    if (!data.ticker) return;
+    getEarningsTracker(data.ticker).then((res) => setAnalystView(res.analyst_view || null)).catch(() => {});
   }, [data.ticker]);
 
   useEffect(() => {

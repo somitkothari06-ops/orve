@@ -353,7 +353,13 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
     const cross = wb.cross_check;
     const router = wb.router || {};
     const mos = wb.margin_of_safety || {};
+    const upsidePct = mos.upside_pct;
+    const valuationVerdict = upsidePct == null ? "N/A"
+      : upsidePct >= 0
+        ? `UNDERVALUED — price is ${fmtPct(Math.abs(upsidePct))} BELOW fair value`
+        : `OVERVALUED — price is ${fmtPct(Math.abs(upsidePct))} ABOVE fair value`;
     const computedNumbers = {
+      valuation_verdict: valuationVerdict,
       archetype: router.archetype?.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
       primary_method: methodLabel(router.primary_method),
       cross_check_method: methodLabel(router.cross_check_method),

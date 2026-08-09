@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 # Matches numbers like 1,041.20  13.70  40.1%  4.55  950.99  42  (with optional
 # surrounding currency words handled by stripping non-digits before compare).
-_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_NUMBER_RE = re.compile(r"\d(?:[\d,]*\d)?(?:\.\d+)?")
 
 # Small integers and obvious non-financial tokens we don't treat as claims to
 # verify (section counts, "2-in-3", single-digit list items, 4-digit years).
