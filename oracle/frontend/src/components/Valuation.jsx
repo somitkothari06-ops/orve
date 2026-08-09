@@ -370,7 +370,7 @@ export default function Valuation({ ticker, orveScore, marginOfSafety }) {
       discount_back_rate: assumptions.discount_back_rate != null ? fmtPct(assumptions.discount_back_rate * 100) : "N/A",
       discount_back_years: assumptions.discount_back_years != null ? String(assumptions.discount_back_years) : "3",
       margin_of_safety: mos.discount_pct != null ? fmtPct(mos.discount_pct) : "N/A",
-      margin_of_safety_threshold: mos.threshold_pct != null ? `${mos.threshold_pct}%` : "40%",
+      margin_of_safety_threshold: mos.threshold_pct != null ? `${mos.threshold_pct}%` : "15%",
       cross_check_gap: wb.cross_check_comparison?.gap_pct != null ? fmtPct(wb.cross_check_comparison.gap_pct) : "N/A",
     };
     try {

@@ -6,7 +6,29 @@ from dataclasses import dataclass
 from app.valuation.dcf import DCFScenarios
 from app.valuation.multiples import MultiplesSnapshot
 
-MARGIN_OF_SAFETY_THRESHOLD = 0.40
+# A flat 40% cutoff is Ben Graham deep-value tier — it fails almost every
+# reasonably-priced business, which made ORVE's screens (Top Picks, the
+# strict quality gate, Kelly position sizing) read as "everything is AVOID"
+# regardless of how good the underlying business was. Retail investors care
+# about SOME cushion, not the deep-discount-only bar; graduated tiers let a
+# "reasonable margin" stock still register as worth watching instead of
+# silently failing the same binary check as a stock with zero cushion.
+MARGIN_OF_SAFETY_THRESHOLD = 0.40  # kept for back-compat call sites; prefer the tier
+_MOS_TIER_THIN = 0.0
+_MOS_TIER_REASONABLE = 0.15
+_MOS_TIER_STRONG = 0.30
+
+
+def margin_of_safety_tier(mos_pct: float | None) -> str:
+    """thin (<15%) / reasonable (15-30%) / strong (30%+) / unknown."""
+    if mos_pct is None:
+        return "unknown"
+    mos = mos_pct / 100
+    if mos >= _MOS_TIER_STRONG:
+        return "strong"
+    if mos >= _MOS_TIER_REASONABLE:
+        return "reasonable"
+    return "thin"
 
 
 @dataclass
@@ -40,6 +62,7 @@ class BlendedValue:
     margin_of_safety_flag: bool
     dcf_excluded: bool = False          # DCF dropped from the blend as implausible
     dcf_excluded_reason: str | None = None
+    margin_of_safety_tier: str = "unknown"  # thin / reasonable / strong / unknown
 
 
 def _blend_one(dcf_value: float, multiples_value: float | None, weights: BlendWeights) -> float:
@@ -77,6 +100,7 @@ def blend_valuation(
             current_price=current_price,
             upside_pct_base=None, margin_of_safety_pct=None,
             margin_of_safety_flag=False,
+            margin_of_safety_tier="unknown",
         )
 
     dcf_excluded = False
@@ -99,6 +123,7 @@ def blend_valuation(
 
     upside_pct_base = (base - current_price) / current_price * 100 if base is not None else None
     margin_of_safety_pct = (base - current_price) / base * 100 if base else None
+    tier = margin_of_safety_tier(margin_of_safety_pct)
 
     return BlendedValue(
         bear=bear,
@@ -107,7 +132,11 @@ def blend_valuation(
         current_price=current_price,
         upside_pct_base=upside_pct_base,
         margin_of_safety_pct=margin_of_safety_pct,
-        margin_of_safety_flag=(margin_of_safety_pct or 0) >= MARGIN_OF_SAFETY_THRESHOLD * 100,
+        # "reasonable" (15%+) now counts as a pass, not just "strong" (30%+/
+        # the old flat 40%) — a deep-value-only bar failed almost every
+        # fairly-priced business regardless of quality.
+        margin_of_safety_flag=tier in ("reasonable", "strong"),
+        margin_of_safety_tier=tier,
         dcf_excluded=dcf_excluded,
         dcf_excluded_reason=dcf_excluded_reason,
     )

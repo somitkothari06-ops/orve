@@ -94,9 +94,9 @@ export default function Overview({ data }) {
                 </span>{" "}
                 by {fmtPct(Math.abs(blended.upside_pct_base))}.
                 {blended.margin_of_safety_flag
-                  ? " That clears the 40% margin-of-safety bar."
+                  ? " That's a reasonable-or-better margin of safety (15%+)."
                   : blended.margin_of_safety_pct >= 0
-                    ? ` The ${fmtPct(blended.margin_of_safety_pct)} margin of safety is short of the 40% bar.`
+                    ? ` The ${fmtPct(blended.margin_of_safety_pct)} margin of safety is thin (below 15%).`
                     : " Trading above fair value, there's no margin of safety."}
               </>) : (
                 <>Insufficient data to compute a fair-value range for {data.company_name.split(" ")[0]}. Neither DCF (no usable cash-flow data) nor peer multiples could be calculated reliably.</>

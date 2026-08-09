@@ -137,9 +137,9 @@ function computeRationale(data) {
   }
 
   if (blended.margin_of_safety_flag) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value clears the 40% safety threshold — a real cushion against forecasting errors.`);
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is a reasonable-or-better cushion (15%+) against forecasting errors.`);
   } else if (blended.margin_of_safety_pct != null && blended.margin_of_safety_pct >= 0) {
-    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is below the 40% safety threshold — a thinner cushion than we'd want before acting.`);
+    points.push(`The ${fmtPct(blended.margin_of_safety_pct)} discount to fair value is thin (below 15%) — a smaller cushion than we'd want before acting.`);
   } else if (blended.margin_of_safety_pct != null) {
     points.push(`Trading above fair value, there is no margin of safety — the price already bakes in optimistic assumptions.`);
   }

@@ -125,15 +125,15 @@ def run_sovrenn_screen(analysis: dict | None) -> SovrennScore | None:
 
     # 6. Special situation: catalyst or margin of safety flag
     mos = b.get("margin_of_safety_flag", False)
+    mos_pct = b.get("margin_of_safety_pct", 0) or 0
     if mos:
         checks.append({"name": "Special situation / MoS", "result": "pass",
-                        "detail": "Clears 40% margin-of-safety threshold — potential special situation"})
+                        "detail": f"MoS {mos_pct:.1f}% — reasonable-or-better cushion (15%+)"})
         passes += 1
         applicable += 1
     else:
-        mos_pct = b.get("margin_of_safety_pct", 0)
         checks.append({"name": "Special situation / MoS", "result": "fail",
-                        "detail": f"MoS {mos_pct:.1f}% — below 40% threshold; not a special situation"})
+                        "detail": f"MoS {mos_pct:.1f}% — below 15%; thin or no cushion"})
         applicable += 1
 
     # 7. Forward catalysts: any undervaluation or upside

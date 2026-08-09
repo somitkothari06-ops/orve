@@ -46,7 +46,7 @@ def cross_check(primary: MethodResult, cross: MethodResult, tolerance_pct: float
 
 
 # --- Margin of safety (§3.4) ------------------------------------------------
-def margin_of_safety(current_price: float, base_value: float, threshold_pct: float = 40.0) -> dict:
+def margin_of_safety(current_price: float, base_value: float, threshold_pct: float = 15.0) -> dict:
     """Discount of current price to base value, as a % of base value (discount_pct).
     Also returns upside_pct = (base_value - current_price) / current_price * 100,
     which is the conventional Graham/Buffett 'margin of safety' denominator.
