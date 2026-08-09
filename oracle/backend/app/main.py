@@ -54,7 +54,12 @@ def health():
     try:
         from app.data import store
         last = store.last_ingested_date()
-    except Exception:  # noqa: BLE001 — health must never 500
+    except Exception as exc:  # noqa: BLE001 — health must never 500
+        # Previously swallowed silently, making a null freshness date
+        # undiagnosable without guessing — caught live when this stayed
+        # null across repeated calls with no error anywhere in the logs.
+        import logging
+        logging.getLogger(__name__).warning("health: last_ingested_date failed: %s", exc)
         last = None
     return {"status": "ok", "last_ingested_date": last}
 

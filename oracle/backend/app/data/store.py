@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS quote_cache (
 _SCHEMA_STATEMENTS = [s.strip() for s in _SCHEMA_DDL.split(";") if s.strip() and not s.strip().startswith("--")]
 
 
-_TURSO_QUERY_TIMEOUT_SECONDS = 10
+_TURSO_QUERY_TIMEOUT_SECONDS = 18
 
 # Methods that do real network I/O against Turso — bounded below so a Turso-side
 # hang (a real, observed failure mode: multi-second TLS handshake timeouts hit
