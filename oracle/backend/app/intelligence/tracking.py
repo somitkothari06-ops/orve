@@ -20,6 +20,8 @@ import json
 import logging
 from datetime import date, datetime, timezone
 
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
 from app.db.models import OrveScoreAlert, OrveScoreSnapshot
 
 logger = logging.getLogger(__name__)
@@ -41,30 +43,26 @@ def record_score_snapshot(session, analysis: dict) -> None:
         today = date.today().isoformat()
         pillars = {k: v.get("score") for k, v in (intel.get("pillars") or {}).items()}
 
-        existing = (
-            session.query(OrveScoreSnapshot)
-            .filter_by(ticker=ticker, snapshot_date=today)
-            .one_or_none()
+        # Upsert (not check-then-insert): concurrent /analyze calls for the same
+        # ticker+day can both see "no row yet" and both try to insert, tripping
+        # uq_orve_score_ticker_day — caught live in prod logs under batch load.
+        values = dict(
+            ticker=ticker,
+            snapshot_date=today,
+            company_name=analysis.get("company_name"),
+            sector=(analysis.get("fundamentals") or {}).get("sector"),
+            orve_score=score,
+            verdict=intel.get("verdict"),
+            price_at_snapshot=analysis.get("current_price"),
+            pillars=pillars,
+            captured_at=datetime.now(timezone.utc),
         )
-        if existing is not None:
-            existing.orve_score = score
-            existing.verdict = intel.get("verdict")
-            existing.price_at_snapshot = analysis.get("current_price")
-            existing.pillars = pillars
-            existing.company_name = analysis.get("company_name")
-            existing.sector = (analysis.get("fundamentals") or {}).get("sector")
-            existing.captured_at = datetime.now(timezone.utc)
-        else:
-            session.add(OrveScoreSnapshot(
-                ticker=ticker,
-                snapshot_date=today,
-                company_name=analysis.get("company_name"),
-                sector=(analysis.get("fundamentals") or {}).get("sector"),
-                orve_score=score,
-                verdict=intel.get("verdict"),
-                price_at_snapshot=analysis.get("current_price"),
-                pillars=pillars,
-            ))
+        stmt = pg_insert(OrveScoreSnapshot).values(**values)
+        update_cols = {k: v for k, v in values.items() if k not in ("ticker", "snapshot_date")}
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["ticker", "snapshot_date"], set_=update_cols
+        )
+        session.execute(stmt)
         session.commit()
     except Exception as e:  # never let tracking break analysis
         logger.warning("record_score_snapshot failed: %s", e)

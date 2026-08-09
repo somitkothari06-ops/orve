@@ -4,7 +4,7 @@ import {
   Search, Globe, Star, Brain, BookOpen, Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen, getDataStatus, getUserId } from "./api";
+import { analyze, DEFAULT_WEIGHTS, getSettings, saveSettings, searchTickers, markScoreAlertSeen, getDataStatus, getAlerts } from "./api";
 import { supabase } from "./lib/supabase";
 import Snapshot from "./components/Snapshot";
 import Overview from "./components/Overview";
@@ -419,8 +419,7 @@ export default function TerminalView() {
   useEffect(() => {
     async function pollAlerts() {
       try {
-        const res = await fetch((import.meta.env.VITE_API_BASE_URL ?? "/api") + "/alerts?user_id=" + encodeURIComponent(getUserId()));
-        if (res.ok) setAlerts(await res.json());
+        setAlerts(await getAlerts());
       } catch { /* silent */ }
     }
     async function pollScoreAlerts() {

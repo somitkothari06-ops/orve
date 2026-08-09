@@ -20,6 +20,7 @@ from datetime import date
 
 import pandas as pd
 from sqlalchemy import Integer, cast
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db.models import ConeObservation
@@ -45,34 +46,31 @@ def log_cone_observations(
     inserted = 0
 
     for band in cone.bands:
-        existing = (
-            session.query(ConeObservation)
-            .filter_by(ticker=ticker, as_of_date=as_of_date.isoformat(), horizon_days=band.horizon_days)
-            .first()
-        )
-        if existing:
-            continue
         import math
         price = cone.current_price
         if (price is None or math.isnan(price)
                 or math.isnan(band.lower_1sigma) or math.isnan(band.upper_1sigma)
                 or math.isnan(band.lower_2sigma) or math.isnan(band.upper_2sigma)):
             continue
-        session.add(
-            ConeObservation(
-                ticker=ticker,
-                as_of_date=as_of_date.isoformat(),
-                horizon_days=band.horizon_days,
-                price_at_prediction=price,
-                lower_1sigma=band.lower_1sigma,
-                upper_1sigma=band.upper_1sigma,
-                lower_2sigma=band.lower_2sigma,
-                upper_2sigma=band.upper_2sigma,
-                target_date=_approx_target_date(dates, last_idx, band.horizon_days).isoformat(),
-                closed=False,
-            )
-        )
-        inserted += 1
+        # Upsert (not check-then-insert): concurrent /analyze calls for the
+        # same ticker can both see "not logged yet" and both try to insert,
+        # tripping uq_cone_obs_ticker_asof_horizon — caught live in prod logs.
+        # ON CONFLICT DO NOTHING makes the race harmless instead of an error.
+        stmt = pg_insert(ConeObservation).values(
+            ticker=ticker,
+            as_of_date=as_of_date.isoformat(),
+            horizon_days=band.horizon_days,
+            price_at_prediction=price,
+            lower_1sigma=band.lower_1sigma,
+            upper_1sigma=band.upper_1sigma,
+            lower_2sigma=band.lower_2sigma,
+            upper_2sigma=band.upper_2sigma,
+            target_date=_approx_target_date(dates, last_idx, band.horizon_days).isoformat(),
+            closed=False,
+        ).on_conflict_do_nothing(index_elements=["ticker", "as_of_date", "horizon_days"])
+        result = session.execute(stmt)
+        if result.rowcount:
+            inserted += 1
     session.commit()
     return inserted
 
