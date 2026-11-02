@@ -1029,8 +1029,8 @@ def options_chain(ticker: str, expiry: str | None = None):
 
 
 @router.post("/alerts")
-def create_alert(body: dict):
-    """Create a price alert.
+def create_alert(body: dict, user_id: str = Depends(require_user)):
+    """Create a price alert for the authenticated user.
 
     body: { ticker, target_price, direction ("above"|"below"), note? }
     """
@@ -1038,7 +1038,6 @@ def create_alert(body: dict):
     target = body.get("target_price")
     direction = (body.get("direction") or "").lower()
     note = (body.get("note") or "").strip() or None
-    user_id = (body.get("user_id") or DEFAULT_USER_ID)
 
     if not ticker:
         raise HTTPException(status_code=422, detail="ticker is required")

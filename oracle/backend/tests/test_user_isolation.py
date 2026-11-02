@@ -36,8 +36,9 @@ def test_price_alerts_isolated_between_users():
     client = _client()
     _cleanup()
     try:
-        client.post("/api/alerts", json={"user_id": UA, "ticker": "ISOA.NS",
-                                         "target_price": 100, "direction": "above"})
+        client.post("/api/alerts", json={"ticker": "ISOA.NS",
+                                         "target_price": 100, "direction": "above"},
+                    headers={"Authorization": f"Bearer {UA}"})
         a_list = client.get("/api/alerts", headers={"Authorization": f"Bearer {UA}"}).json()
         b_list = client.get("/api/alerts", headers={"Authorization": f"Bearer {UB}"}).json()
         assert any(x["ticker"] == "ISOA.NS" for x in a_list)

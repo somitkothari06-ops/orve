@@ -510,8 +510,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.date:
         target = datetime.strptime(args.date, "%Y-%m-%d").date()
     else:
-        # No date given → today in IST (the nightly-cron default).
-        target = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+        # No date given → the latest trading day whose EOD file should already
+        # be published. NSE publishes bhavcopy ~19:00 IST, so before ~18:00 IST
+        # (and in the early hours after the IST midnight rollover) target the
+        # previous calendar day — otherwise a delayed or early-morning run
+        # chases a file that doesn't exist yet and fails as a false
+        # "trading day, no file".
+        ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+        target = ist_now.date()
+        if ist_now.hour < 18:
+            target -= _ONE_DAY
     status = ingest_nse(target, series=series)
     return 0 if status in ("SUCCESS", "EMPTY") else 1
 
