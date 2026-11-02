@@ -80,6 +80,8 @@ def test_rank_respects_top_n():
 
 
 def test_run_batch_filters_by_quality_gate():
+    from types import SimpleNamespace
+
     universe = ["A.NS", "B.NS", "C.NS"]
     scores = {"A.NS": 80, "B.NS": 70, "C.NS": 60}
 
@@ -87,13 +89,19 @@ def test_run_batch_filters_by_quality_gate():
         return _analysis(t, scores[t], fair_value=100, price=50)
 
     def quality_fn(t):
-        return t != "B.NS"   # B fails the gate
+        # The strict gate is informational: every stock is scored and ranked,
+        # with the gate result attached as a per-card badge (never exclusionary).
+        return SimpleNamespace(passed=(t != "B.NS"),
+                               failing_checks=[] if t != "B.NS" else ["ROCE"])
 
     out = run_batch(universe, analyze_fn, quality_fn, top_n=10)
     assert out["considered"] == 3
     assert out["gate_failed"] == 1
-    assert out["scored"] == 2
-    assert [p["ticker"] for p in out["picks"]] == ["A.NS", "C.NS"]
+    assert out["scored"] == 3                # B is scored now, not skipped
+    assert [p["ticker"] for p in out["picks"]] == ["A.NS", "B.NS", "C.NS"]
+    # B still ranks, but carries the informational gate badge.
+    b = next(p for p in out["picks"] if p["ticker"] == "B.NS")
+    assert b["quality_gate_passed"] is False
 
 
 def test_run_batch_tolerates_errors():

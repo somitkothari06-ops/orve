@@ -1,5 +1,5 @@
 """The blend must weight DCF and multiples correctly, normalize weights, and
-flag margin of safety only past the user's 40% threshold."""
+flag margin of safety by tier (thin <15% / reasonable 15-30% / strong 30%+)."""
 
 import math
 
@@ -45,14 +45,17 @@ def test_missing_multiples_falls_back_to_dcf_only():
     assert math.isclose(result.base, scen.base.intrinsic_value_per_share, rel_tol=1e-12)
 
 
-def test_margin_of_safety_flag_at_40_percent():
+def test_margin_of_safety_flag_tiers():
     scen = _scenarios()
-    # base intrinsic via multiples-only = 1000; price 590 -> MOS = 41% -> flagged
-    flagged = blend_valuation(scen, _multiples(1000.0), BlendWeights(0, 1), current_price=590.0)
-    assert flagged.margin_of_safety_flag
-    # price 700 -> MOS = 30% -> not flagged
-    not_flagged = blend_valuation(scen, _multiples(1000.0), BlendWeights(0, 1), current_price=700.0)
-    assert not not_flagged.margin_of_safety_flag
+    # base intrinsic via multiples-only = 1000.
+    # MOS = 30% -> "strong" tier -> flagged.
+    strong = blend_valuation(scen, _multiples(1000.0), BlendWeights(0, 1), current_price=700.0)
+    assert strong.margin_of_safety_flag
+    assert strong.margin_of_safety_tier == "strong"
+    # MOS = 10% -> "thin" tier -> not flagged.
+    thin = blend_valuation(scen, _multiples(1000.0), BlendWeights(0, 1), current_price=900.0)
+    assert not thin.margin_of_safety_flag
+    assert thin.margin_of_safety_tier == "thin"
 
 
 def test_upside_sign_matches_price_vs_value():

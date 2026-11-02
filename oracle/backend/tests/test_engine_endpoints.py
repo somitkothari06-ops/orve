@@ -50,7 +50,7 @@ def test_crisis_list_and_empty_portfolio():
     assert {c["key"] for c in crises} == {"covid", "rate_hike_2022", "nbfc_2018"}
 
     # A user with no holdings gets an unavailable (not an error).
-    r = client.get("/api/veda/crisis/covid", params={"user_id": "nobody-crisis"})
+    r = client.get("/api/veda/crisis/covid", headers={"Authorization": "Bearer nobody-crisis"})
     assert r.status_code == 200
     assert r.json()["available"] is False
 
@@ -58,7 +58,7 @@ def test_crisis_list_and_empty_portfolio():
 def test_morning_brief_endpoint():
     client = _client()
     # A user with nothing tracked -> a well-formed, empty brief (not an error).
-    body = client.get("/api/morning-brief", params={"user_id": "brief-empty-user"}).json()
+    body = client.get("/api/morning-brief", headers={"Authorization": "Bearer brief-empty-user"}).json()
     assert body["count"] == 0
     assert "headline" in body and isinstance(body["items"], list)
 
@@ -80,7 +80,7 @@ def test_scorecard_endpoint_shape():
     finally:
         s.close()
 
-    body = client.get("/api/journal/scorecard", params={"user_id": uid}).json()
+    body = client.get("/api/journal/scorecard", headers={"Authorization": f"Bearer {uid}"}).json()
     assert body["overrides"] == 1
     assert body["overrides_user_right"] == 1
     assert body["net_override_rupees"] == 300.0

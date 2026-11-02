@@ -38,15 +38,15 @@ def test_price_alerts_isolated_between_users():
     try:
         client.post("/api/alerts", json={"user_id": UA, "ticker": "ISOA.NS",
                                          "target_price": 100, "direction": "above"})
-        a_list = client.get("/api/alerts", params={"user_id": UA}).json()
-        b_list = client.get("/api/alerts", params={"user_id": UB}).json()
+        a_list = client.get("/api/alerts", headers={"Authorization": f"Bearer {UA}"}).json()
+        b_list = client.get("/api/alerts", headers={"Authorization": f"Bearer {UB}"}).json()
         assert any(x["ticker"] == "ISOA.NS" for x in a_list)
         assert all(x["ticker"] != "ISOA.NS" for x in b_list)  # B can't see A's alert
 
         # B cannot delete A's alert
         alert_id = a_list[0]["id"]
-        assert client.delete(f"/api/alerts/{alert_id}", params={"user_id": UB}).status_code == 404
-        assert client.delete(f"/api/alerts/{alert_id}", params={"user_id": UA}).status_code == 200
+        assert client.delete(f"/api/alerts/{alert_id}", headers={"Authorization": f"Bearer {UB}"}).status_code == 404
+        assert client.delete(f"/api/alerts/{alert_id}", headers={"Authorization": f"Bearer {UA}"}).status_code == 200
     finally:
         _cleanup()
 
@@ -56,9 +56,10 @@ def test_portfolio_isolated_between_users():
     _cleanup()
     try:
         client.post("/api/veda/portfolio/holdings",
-                    params={"user_id": UA, "ticker": "ISOB.NS", "shares": 10})
-        a = client.get("/api/veda/portfolio", params={"user_id": UA}).json()
-        b = client.get("/api/veda/portfolio", params={"user_id": UB}).json()
+                    params={"ticker": "ISOB.NS", "shares": 10},
+                    headers={"Authorization": f"Bearer {UA}"})
+        a = client.get("/api/veda/portfolio", headers={"Authorization": f"Bearer {UA}"}).json()
+        b = client.get("/api/veda/portfolio", headers={"Authorization": f"Bearer {UB}"}).json()
         assert any(h["ticker"] == "ISOB.NS" for h in a["holdings"])
         assert all(h["ticker"] != "ISOB.NS" for h in b["holdings"])
     finally:
@@ -69,9 +70,10 @@ def test_journal_isolated_between_users():
     client = _client()
     _cleanup()
     try:
-        client.post("/api/journal", json={"user_id": UA, "ticker": "ISOC.NS", "action": "BUY"})
-        a = client.get("/api/journal", params={"user_id": UA}).json()
-        b = client.get("/api/journal", params={"user_id": UB}).json()
+        client.post("/api/journal", json={"ticker": "ISOC.NS", "action": "BUY"},
+                    headers={"Authorization": f"Bearer {UA}"})
+        a = client.get("/api/journal", headers={"Authorization": f"Bearer {UA}"}).json()
+        b = client.get("/api/journal", headers={"Authorization": f"Bearer {UB}"}).json()
         assert any(d["ticker"] == "ISOC.NS" for d in a["decisions"])
         assert all(d["ticker"] != "ISOC.NS" for d in b["decisions"])
     finally:
